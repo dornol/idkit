@@ -15,7 +15,7 @@ Provided generators:
 
 - Language / runtime: Kotlin on JVM (Java 11 bytecode target)
 - Build JDK: 17 or newer; CI verifies JDK 17, 21, and 25
-- Kotlin: 2.3.21, Gradle Kotlin DSL
+- Kotlin: 2.4.10, Gradle Kotlin DSL
 - Tests: JUnit 5
 - Coordinates: `io.github.dornol:idkit:3.2.2`
 
@@ -261,7 +261,7 @@ Build and test locally:
 ```
 
 The published library targets Java 11. Building with JDK 17 or newer is recommended;
-Kotlin 2.3.21 also supports running the build on JDK 25.
+Kotlin 2.4.10 also supports running the build on JDK 25.
 
 Public API compatibility is checked automatically during `check` via Kotlin ABI validation.
 When an intentional public API change is made, review it and update the reference dump with

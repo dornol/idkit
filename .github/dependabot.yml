@@ -6,6 +6,13 @@ updates:
       interval: "weekly"
       day: "monday"
     open-pull-requests-limit: 5
+    # The published artifacts still target Java 11 (core, jdbc, redis). These major versions
+    # require JDK 17+, so hold them until the planned Java 17 baseline in 4.0.0.
+    ignore:
+      - dependency-name: "org.junit*"
+        versions: [">=6.0.0"]
+      - dependency-name: "org.hibernate.validator:hibernate-validator"
+        versions: [">=9.0.0"]
 
   - package-ecosystem: "github-actions"
     directory: "/"
