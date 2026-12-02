@@ -1,5 +1,6 @@
 package io.github.dornol.idkit.ulid
 
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
@@ -61,18 +62,46 @@ class UlidParserTest {
         }
     }
 
+    // --- case-insensitive decoding (ULID spec) ----------------------------------------------
+
     @Test
-    fun `toBytes rejects lowercase input (idkit's Crockford decoder is case-sensitive)`() {
-        // The ULID spec describes the Crockford alphabet as case-insensitive on decode, but
-        // idkit's DECODE_TABLE only registers uppercase entries. Pin the current behavior so
-        // a future flip to case-insensitive is caught.
+    fun `lowercase and mixed-case ULIDs decode to the same value as uppercase`() {
         val gen = UlidIdGenerator()
-        val upper = gen.nextId()
-        val lower = upper.lowercase()
-        assertNotEquals(upper, lower)
-        assertThrows<IllegalArgumentException>("lowercase ULID must be rejected today") {
-            UlidParser.toBytes(lower)
+        repeat(200) {
+            val upper = gen.nextId()
+            val lower = upper.lowercase()
+            val mixed = upper.mapIndexed { i, c -> if (i % 2 == 0) c.lowercaseChar() else c }.joinToString("")
+            assertNotEquals(upper, lower)
+            for (variant in listOf(lower, mixed)) {
+                assertTrue(UlidParser.isValid(variant), variant)
+                assertEquals(UlidParser.timestampOf(upper), UlidParser.timestampOf(variant))
+                assertArrayEquals(UlidParser.toBytes(upper), UlidParser.toBytes(variant))
+            }
         }
+    }
+
+    @Test
+    fun `round-tripping a lowercase ULID yields the canonical uppercase form`() {
+        val upper = UlidIdGenerator().nextId()
+        assertEquals(upper, UlidParser.fromBytes(UlidParser.toBytes(upper.lowercase())))
+    }
+
+    @Test
+    fun `excluded Crockford letters stay invalid in lowercase`() {
+        val valid = UlidIdGenerator().nextId().lowercase()
+        for (excluded in listOf('i', 'l', 'o', 'u', 'I', 'L', 'O', 'U')) {
+            val candidate = valid.dropLast(1) + excluded
+            assertFalse(UlidParser.isValid(candidate), "'$excluded' must be rejected")
+            assertThrows<IllegalArgumentException>("'$excluded' must be rejected") { UlidParser.toBytes(candidate) }
+        }
+    }
+
+    @Test
+    fun `lowercase timestamp overflow is still rejected`() {
+        // '8' has no case, but the boundary must hold for a lowercase body as well.
+        assertFalse(UlidParser.isValid("8zzzzzzzzzzzzzzzzzzzzzzzzz"))
+        assertTrue(UlidParser.isValid("7zzzzzzzzzzzzzzzzzzzzzzzzz"))
+        assertEquals(UlidParser.timestampOf("7ZZZZZZZZZZZZZZZZZZZZZZZZZ"), UlidParser.timestampOf("7zzzzzzzzzzzzzzzzzzzzzzzzz"))
     }
 
     @Test

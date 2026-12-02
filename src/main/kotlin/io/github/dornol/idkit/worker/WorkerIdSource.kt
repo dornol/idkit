@@ -14,17 +14,28 @@ import java.net.NetworkInterface
  * tests can exercise the same logic deterministically by passing hostnames/env maps directly.
  *
  * All returned values are in `[0, 2^bits)` and safely fit a [FlakeIdGenerator] / Snowflake
- * `workerId: Int` parameter.
+ * `workerId: Int` parameter. `bits` defaults to [DEFAULT_BITS] (5), the worker-id width of
+ * [io.github.dornol.idkit.flake.SnowflakeIdGenerator], so default results can be passed to a
+ * Snowflake generator directly. Pass the generator's `workerIdBits` for custom Flake layouts.
  *
  * @since 2.2.0
  */
 object WorkerIdSource {
 
     /**
+     * Default bit width for every helper: 5 bits (`0..31`), matching the worker-id field of
+     * [io.github.dornol.idkit.flake.SnowflakeIdGenerator]. Was 10 before 4.0.0, which produced
+     * values a default Snowflake generator rejected.
+     *
+     * @since 4.0.0
+     */
+    const val DEFAULT_BITS: Int = 5
+
+    /**
      * Maps [value] deterministically to `[0, 2^bits)` using [String.hashCode] masked to [bits].
      * Stable across JVM restarts (the JLS specifies `String.hashCode`).
      */
-    fun hash(value: String, bits: Int = 10): Int {
+    fun hash(value: String, bits: Int = DEFAULT_BITS): Int {
         require(bits in 1..31) { "bits must be between 1 and 31, was $bits" }
         return value.hashCode() and ((1 shl bits) - 1)
     }
@@ -36,13 +47,12 @@ object WorkerIdSource {
      *
      * Ordinals are unique per StatefulSet, so they are returned unchanged rather than masked:
      * masking would silently map e.g. pod 32 onto pod 0 under `bits = 5` and make two pods
-     * emit ids with the same worker id. Note the default `bits = 10`; pass `bits = 5` when
-     * feeding a [io.github.dornol.idkit.flake.SnowflakeIdGenerator].
+     * emit ids with the same worker id.
      *
      * @throws IllegalArgumentException if the ordinal does not fit in [bits] (scale the
      *   StatefulSet down or widen the worker-id field).
      */
-    fun parseOrdinal(hostname: String, bits: Int = 10): Int? {
+    fun parseOrdinal(hostname: String, bits: Int = DEFAULT_BITS): Int? {
         require(bits in 1..31) { "bits must be between 1 and 31, was $bits" }
         val match = ORDINAL_SUFFIX.find(hostname) ?: return null
         val ordinal = match.groupValues[1].toIntOrNull() ?: return null
@@ -63,7 +73,7 @@ object WorkerIdSource {
      * `HOSTNAME` reliably; on local dev machines the variable may be inherited from a parent
      * shell and take precedence over the real host name — that is expected.
      */
-    fun fromHostname(bits: Int = 10): Int = hash(localHostname(), bits)
+    fun fromHostname(bits: Int = DEFAULT_BITS): Int = hash(localHostname(), bits)
 
     /**
      * Convenience: [parseOrdinal] of the local hostname. Returns `null` when the current
@@ -71,7 +81,7 @@ object WorkerIdSource {
      *
      * Uses the same hostname-resolution order as [fromHostname].
      */
-    fun fromPodOrdinal(bits: Int = 10): Int? = parseOrdinal(localHostname(), bits)
+    fun fromPodOrdinal(bits: Int = DEFAULT_BITS): Int? = parseOrdinal(localHostname(), bits)
 
     /**
      * Reads [name] from [env] and parses it as an `Int`.
@@ -91,7 +101,7 @@ object WorkerIdSource {
      * @throws IllegalStateException when no such interface is available (common in some
      *   container runtimes — prefer [fromPodOrdinal] or [fromEnv] in that case).
      */
-    fun fromNetworkInterface(bits: Int = 10): Int {
+    fun fromNetworkInterface(bits: Int = DEFAULT_BITS): Int {
         val mac = firstNonLoopbackMac()
             ?: error("No non-loopback network interface with a hardware address is available")
         // Delegate to `hash` so the JLS-specified stability of `String.hashCode` carries

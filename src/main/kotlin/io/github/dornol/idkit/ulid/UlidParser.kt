@@ -54,7 +54,8 @@ object UlidParser {
 
     /**
      * Returns `true` if [ulid] is a syntactically valid ULID string — 26 characters, all from
-     * the Crockford Base32 alphabet, and with a timestamp that fits in 48 bits.
+     * the Crockford Base32 alphabet (either case, per the ULID spec), and with a timestamp that
+     * fits in 48 bits.
      *
      * Never throws; intended as a cheap pre-check.
      */

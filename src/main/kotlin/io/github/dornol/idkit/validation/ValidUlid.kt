@@ -11,7 +11,7 @@ import kotlin.reflect.KClass
  * Jakarta Bean Validation constraint for ULID strings.
  *
  * Delegates the format check to [UlidParser.isValid]: the value must be a 26-character
- * Crockford Base32 encoded ULID. `null` values are treated as valid (use `@NotNull` alongside
+ * Crockford Base32 encoded ULID, in either letter case (the ULID spec decodes case-insensitively). `null` values are treated as valid (use `@NotNull` alongside
  * to reject them).
  *
  * Applicable to `String` / `CharSequence` properties.

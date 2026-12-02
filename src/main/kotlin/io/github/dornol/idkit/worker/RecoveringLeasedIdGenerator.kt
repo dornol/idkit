@@ -55,6 +55,41 @@ class RecoveringLeasedIdGenerator<T>(
             generatorFactory = generatorFactory::apply,
             metrics = metrics,
         )
+
+        /**
+         * Java-friendly factory exposing every recovery option.
+         *
+         * @param recoveryScheduler executor that runs recovery attempts; pass [scheduler] to share it.
+         * @param recoveryRetryJitterMillis random `0..jitter` ms added to each attempt's delay so a
+         *   fleet that lost its leases together does not retry in lockstep; `0` disables it.
+         * @param recoveryMaxRetryDelayMillis cap for the exponential backoff applied after
+         *   consecutive failures; must be `>= recoveryRetryDelayMillis` (equal disables backoff).
+         * @since 4.0.0
+         */
+        @JvmStatic
+        fun <T> create(
+            initialLease: WorkerIdLease,
+            initialGenerator: IdGenerator<T>,
+            scheduler: ScheduledExecutorService,
+            recoveryScheduler: ScheduledExecutorService,
+            recoveryRetryDelayMillis: Long,
+            recoveryRetryJitterMillis: Long,
+            recoveryMaxRetryDelayMillis: Long,
+            acquire: Supplier<WorkerIdLease>,
+            generatorFactory: Function<WorkerIdLease, IdGenerator<T>>,
+            metrics: LeaseRecoveryMetrics,
+        ): RecoveringLeasedIdGenerator<T> = RecoveringLeasedIdGenerator(
+            initialLease = initialLease,
+            initialGenerator = initialGenerator,
+            scheduler = scheduler,
+            recoveryScheduler = recoveryScheduler,
+            recoveryRetryDelayMillis = recoveryRetryDelayMillis,
+            recoveryRetryJitterMillis = recoveryRetryJitterMillis,
+            recoveryMaxRetryDelayMillis = recoveryMaxRetryDelayMillis,
+            acquire = acquire::get,
+            generatorFactory = generatorFactory::apply,
+            metrics = metrics,
+        )
     }
 
     private val log = LoggerFactory.getLogger(RecoveringLeasedIdGenerator::class.java)

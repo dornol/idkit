@@ -9,10 +9,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking:** `WorkerIdSource` helpers default to `bits = 5` (`WorkerIdSource.DEFAULT_BITS`),
+  the worker-id width of `SnowflakeIdGenerator`, instead of 10. Default results now fit a default
+  Snowflake generator; pass `bits = 10` (or your layout's `workerIdBits`) to keep the old range.
 - **Behavior change:** Redis and JDBC leases are invalidated on the *first* heartbeat that
   proves ownership was lost (key/row now held by another owner). Previously a failure threshold
   of 2 kept emitting ids for one more heartbeat while another process could already own the
   worker id.
+- **Behavior change:** `WorkerIdSource.parseOrdinal` / `fromPodOrdinal` throw
+  `IllegalArgumentException` when the StatefulSet ordinal does not fit in `bits`, instead of
+  masking it onto another pod's worker id.
+- **Behavior change:** ULID decoding (`UlidParser`, `@ValidUlid`) is case-insensitive as the ULID
+  spec requires; lowercase and mixed-case strings are accepted. `I`, `L`, `O`, `U` remain invalid
+  and encoding still emits uppercase.
+- `JdbcWorkerIdLeaseStore.acquireAny` gains `initializeSchema` (default `true`) to skip DDL when
+  the schema is managed by migrations, and runs the DDL at most once per store and slot range.
+- Spring Boot: `idkit.backend` combined with a lease-less `idkit.generator.type` (UUID_V7, ULID,
+  NANOID) now fails validation with a clear message.
+
+### Added
+
+- `RecoveringLeasedIdGenerator.create(...)` overload exposing `recoveryScheduler`,
+  `recoveryRetryJitterMillis`, and `recoveryMaxRetryDelayMillis` to Java callers.
 
 ### Removed
 
@@ -23,13 +41,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from constructor calls; a leftover Spring property is ignored by binding and flagged by IDE
   metadata. To tolerate more transient renewal failures, shorten `heartbeatIntervalMillis` /
   `idkit.heartbeat-interval`, which now only needs to be shorter than the lease TTL.
-- **Behavior change:** `WorkerIdSource.parseOrdinal` / `fromPodOrdinal` throw
-  `IllegalArgumentException` when the StatefulSet ordinal does not fit in `bits`, instead of
-  masking it onto another pod's worker id.
-- `JdbcWorkerIdLeaseStore.acquireAny` gains `initializeSchema` (default `true`) to skip DDL when
-  the schema is managed by migrations, and runs the DDL at most once per store and slot range.
-- Spring Boot: `idkit.backend` combined with a lease-less `idkit.generator.type` (UUID_V7, ULID,
-  NANOID) now fails validation with a clear message.
 
 ### Fixed
 
@@ -59,6 +70,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `return`.
 - `UlidIdGenerator` rejects clocks outside the 48-bit range instead of emitting a wrapped
   timestamp; `FlakeIdParser.timestampOf` rejects ids whose timestamp overflows.
+- `JdbcFencedOperationExecutor` no longer surfaces raw constraint or deadlock errors when callers
+  race on a new resource (unique violations from `MERGE` on SQL Server/Oracle, deadlocks on
+  MySQL/MariaDB): the token advance is retried, while a failure after the side effect started is
+  never retried.
+- Redis fencing (`RedisFencingTokenValidator`, `RedisFencedScriptExecutor`) compares tokens
+  exactly; Lua's double-based `tonumber` treated tokens above 2^53 as equal. A corrupted stored
+  token now raises a script error.
 
 ## [3.2.2] - 2026-08-14
 

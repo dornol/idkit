@@ -30,8 +30,9 @@ class RedisFencingTokenValidator(
 
     private companion object {
         private const val ACCEPT_SCRIPT =
-            "local current = redis.call('get', KEYS[1]); " +
-                    "if (not current) or (tonumber(ARGV[1]) > tonumber(current)) then " +
+            FENCING_TOKEN_LUA_PRELUDE +
+                    "local current = redis.call('get', KEYS[1]); " +
+                    "if (not current) or idkit_is_newer(ARGV[1], current) then " +
                     "redis.call('set', KEYS[1], ARGV[1]); return 1 else return 0 end"
     }
 }

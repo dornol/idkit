@@ -32,8 +32,9 @@ class RedisFencedScriptExecutor(
         require(operationScript.isNotBlank()) { "operationScript must not be blank" }
         // Newlines around the body keep a trailing `--` comment in the user script from
         // swallowing the wrapper's `end`.
-        val script = "local current = redis.call('get', KEYS[1]); " +
-                "if current and tonumber(ARGV[1]) <= tonumber(current) then return 0 end; " +
+        val script = FENCING_TOKEN_LUA_PRELUDE +
+                "local current = redis.call('get', KEYS[1]); " +
+                "if current and not idkit_is_newer(ARGV[1], current) then return 0 end; " +
                 "local function idkit_operation()\n" + operationScript + "\nend; " +
                 "idkit_operation(); redis.call('set', KEYS[1], ARGV[1]); return 1"
         val result = commands.eval<Long>(

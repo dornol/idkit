@@ -12,10 +12,16 @@ private const val MASK_5_BITS = 0x1FL
  * Reverse lookup for Crockford Base32: `DECODE_TABLE[c]` gives the 5-bit value for char `c`,
  * or `-1` if `c` is not a valid Crockford Base32 character. Sized at 128 so an ASCII-range
  * lookup is a single array indexing; any char outside that range is treated as invalid.
+ *
+ * Decoding is case-insensitive, as the ULID spec requires: lowercase letters map to the same
+ * values as their uppercase forms. The ambiguous letters `I`, `L`, `O`, `U` stay invalid in
+ * either case (no Crockford aliasing). Encoding always emits the canonical uppercase form.
  */
 private val DECODE_TABLE: IntArray = IntArray(128) { -1 }.also { table ->
     for (i in CROCKFORD_BASE32_ALPHABET.indices) {
-        table[CROCKFORD_BASE32_ALPHABET[i].code] = i
+        val c = CROCKFORD_BASE32_ALPHABET[i]
+        table[c.code] = i
+        table[c.lowercaseChar().code] = i
     }
 }
 

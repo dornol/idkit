@@ -623,7 +623,7 @@ import io.github.dornol.idkit.worker.WorkerIdSource
 import io.github.dornol.idkit.flake.SnowflakeIdGenerator
 
 // Kubernetes StatefulSet: hostname like "api-server-3" → ordinal 3
-val workerId = WorkerIdSource.fromPodOrdinal(bits = 5)
+val workerId = WorkerIdSource.fromPodOrdinal() // 5 bits by default, matching Snowflake
     ?: WorkerIdSource.fromEnv("WORKER_ID")
 
 val gen = SnowflakeIdGenerator(
@@ -637,6 +637,10 @@ Available strategies:
 - `parseOrdinal(hostname, bits)` / `fromPodOrdinal(bits)` — Kubernetes StatefulSet ordinal (throws if the ordinal does not fit in `bits` instead of masking it into a collision)
 - `fromEnv(name, env)` — explicit environment variable
 - `fromNetworkInterface(bits)` — derived from the first non-loopback MAC address
+
+`bits` defaults to `WorkerIdSource.DEFAULT_BITS` (5), the Snowflake worker-id width, so default
+results fit `SnowflakeIdGenerator` directly. Pass your layout's `workerIdBits` for custom Flake
+generators.
 
 The pure functions (`hash`, `parseOrdinal`, `fromEnv(..., env = ...)`) take their source as an argument, so deterministic tests can exercise the exact same logic without touching the JVM's environment.
 

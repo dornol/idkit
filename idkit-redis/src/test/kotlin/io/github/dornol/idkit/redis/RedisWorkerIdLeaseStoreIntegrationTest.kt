@@ -253,6 +253,90 @@ class RedisWorkerIdLeaseStoreIntegrationTest {
         }
     }
 
+    // --- exact fencing-token comparison (no double precision loss) -----------------------------
+
+    private val twoPow53 = 9_007_199_254_740_992L // 2^53: doubles cannot represent 2^53 + 1
+
+    @Test
+    fun `Redis fencing validator distinguishes tokens above 2^53`() {
+        val validator = RedisFencingTokenValidator(connection.sync(), "test:fencing-precision")
+        try {
+            assertTrue(validator.accept("orders", twoPow53))
+            assertTrue(validator.accept("orders", twoPow53 + 1), "2^53 + 1 is newer than 2^53")
+            assertFalse(validator.accept("orders", twoPow53 + 1), "an equal token is stale")
+            assertFalse(validator.accept("orders", twoPow53), "an older token is stale")
+            assertEquals(twoPow53 + 1, validator.current("orders"))
+
+            assertTrue(validator.accept("orders", Long.MAX_VALUE - 1))
+            assertTrue(validator.accept("orders", Long.MAX_VALUE))
+            assertFalse(validator.accept("orders", Long.MAX_VALUE))
+            assertEquals(Long.MAX_VALUE, validator.current("orders"))
+        } finally {
+            connection.sync().del("test:fencing-precision:orders")
+        }
+    }
+
+    @Test
+    fun `Redis fencing validator compares tokens of different lengths numerically`() {
+        val validator = RedisFencingTokenValidator(connection.sync(), "test:fencing-length")
+        try {
+            assertTrue(validator.accept("orders", 9))
+            // A plain string comparison would rank "10" below "9".
+            assertTrue(validator.accept("orders", 10))
+            assertFalse(validator.accept("orders", 9))
+            assertTrue(validator.accept("orders", 100))
+            assertFalse(validator.accept("orders", 99))
+            assertEquals(100L, validator.current("orders"))
+        } finally {
+            connection.sync().del("test:fencing-length:orders")
+        }
+    }
+
+    @Test
+    fun `Redis fenced script distinguishes tokens above 2^53`() {
+        val executor = RedisFencedScriptExecutor(connection.sync(), "test:fenced-precision")
+        val operation = "redis.call('set', KEYS[2], ARGV[2])"
+        val keys = arrayOf("test:fenced-precision:value")
+        try {
+            assertEquals(
+                io.github.dornol.idkit.worker.FencedOperationResult.APPLIED,
+                executor.execute("orders", twoPow53, operation, keys, arrayOf("first")),
+            )
+            assertEquals(
+                io.github.dornol.idkit.worker.FencedOperationResult.APPLIED,
+                executor.execute("orders", twoPow53 + 1, operation, keys, arrayOf("second")),
+            )
+            assertEquals(
+                io.github.dornol.idkit.worker.FencedOperationResult.REJECTED_STALE,
+                executor.execute("orders", twoPow53, operation, keys, arrayOf("stale")),
+            )
+            assertEquals("second", connection.sync().get("test:fenced-precision:value"))
+            assertEquals((twoPow53 + 1).toString(), connection.sync().get("test:fenced-precision:orders"))
+        } finally {
+            connection.sync().del("test:fenced-precision:orders", "test:fenced-precision:value")
+        }
+    }
+
+    @Test
+    fun `a corrupted stored fencing token fails loudly instead of being compared`() {
+        val validator = RedisFencingTokenValidator(connection.sync(), "test:fencing-corrupt")
+        val executor = RedisFencedScriptExecutor(connection.sync(), "test:fencing-corrupt")
+        try {
+            for (corrupt in listOf("not-a-number", "0123", "-5", "1.5")) {
+                connection.sync().set("test:fencing-corrupt:orders", corrupt)
+                val validatorError = assertThrows<io.lettuce.core.RedisException> { validator.accept("orders", 7) }
+                assertTrue(validatorError.message!!.contains("not a positive integer"), validatorError.message)
+                assertThrows<io.lettuce.core.RedisException> {
+                    executor.execute("orders", 7, "redis.call('set', KEYS[2], 'x')", arrayOf("test:fencing-corrupt:value"))
+                }
+                assertEquals(corrupt, connection.sync().get("test:fencing-corrupt:orders"), "value must be untouched")
+                assertEquals(null, connection.sync().get("test:fencing-corrupt:value"), "side effect must not run")
+            }
+        } finally {
+            connection.sync().del("test:fencing-corrupt:orders", "test:fencing-corrupt:value")
+        }
+    }
+
     // --- throwing metrics must not affect the heartbeat ----------------------------------------
 
     /** Metrics sink whose selected callbacks throw; counts heartbeat failures before throwing. */

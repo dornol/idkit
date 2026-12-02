@@ -88,7 +88,7 @@ class WorkerIdSourceTest {
     fun `parseOrdinal extracts trailing number from a StatefulSet hostname`() {
         assertEquals(0, WorkerIdSource.parseOrdinal("api-server-0"))
         assertEquals(7, WorkerIdSource.parseOrdinal("api-server-7"))
-        assertEquals(123, WorkerIdSource.parseOrdinal("x-y-z-123"))
+        assertEquals(123, WorkerIdSource.parseOrdinal("x-y-z-123", bits = 10))
     }
 
     @Test
@@ -201,5 +201,45 @@ class WorkerIdSourceTest {
                 "message must describe the missing interface: '${e.message}'",
             )
         }
+    }
+
+    // --- default bit width (4.0.0: 5 bits, matching Snowflake) ----------------------------------
+
+    @Test
+    fun `default bit width matches the Snowflake worker id field`() {
+        assertEquals(5, WorkerIdSource.DEFAULT_BITS)
+        val snowflakeMax = io.github.dornol.idkit.flake.SnowflakeIdGenerator(workerId = 0, datacenterId = 0).maxWorkerId
+        assertEquals((1 shl WorkerIdSource.DEFAULT_BITS) - 1, snowflakeMax)
+    }
+
+    @Test
+    fun `hash with default bits always fits a default Snowflake generator`() {
+        (0 until 2_000).forEach { i ->
+            val workerId = WorkerIdSource.hash("pod-$i")
+            assertTrue(workerId in 0..31, "hash('pod-$i') = $workerId must be in 0..31")
+            assertEquals(WorkerIdSource.hash("pod-$i", bits = 5), workerId, "default must equal bits = 5")
+            // Must construct without IllegalArgumentException.
+            io.github.dornol.idkit.flake.SnowflakeIdGenerator(workerId = workerId, datacenterId = 0)
+        }
+        // Inputs whose 10-bit hash exceeded 31 were exactly the ones that broke before 4.0.0.
+        val previouslyRejected = (0 until 2_000).map { "pod-$it" }.first { WorkerIdSource.hash(it, bits = 10) > 31 }
+        assertTrue(WorkerIdSource.hash(previouslyRejected) <= 31)
+    }
+
+    @Test
+    fun `parseOrdinal with default bits accepts 0 to 31 and rejects 32`() {
+        assertEquals(0, WorkerIdSource.parseOrdinal("api-0"))
+        assertEquals(31, WorkerIdSource.parseOrdinal("api-31"))
+        val ex = assertThrows<IllegalArgumentException> { WorkerIdSource.parseOrdinal("api-32") }
+        assertTrue(ex.message!!.contains("5 bits"), ex.message)
+        // Wider layouts opt in explicitly.
+        assertEquals(32, WorkerIdSource.parseOrdinal("api-32", bits = 6))
+    }
+
+    @Test
+    fun `fromHostname with default bits fits a default Snowflake generator`() {
+        val workerId = WorkerIdSource.fromHostname()
+        assertTrue(workerId in 0..31, "fromHostname() = $workerId must be in 0..31")
+        io.github.dornol.idkit.flake.SnowflakeIdGenerator(workerId = workerId, datacenterId = 0)
     }
 }
