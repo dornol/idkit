@@ -7,7 +7,7 @@ plugins {
     id("signing")
     jacoco
     id("org.jetbrains.dokka") version "2.3.0"
-    id("me.champeau.jmh") version "0.7.3"
+    id("me.champeau.jmh") version "0.7.4"
 }
 
 group = "io.github.dornol"
