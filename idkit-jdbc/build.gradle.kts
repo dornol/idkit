@@ -26,7 +26,11 @@ dependencies {
     testImplementation(libs.oracle)
 }
 
-kotlin { jvmToolchain(11) }
+kotlin {
+    jvmToolchain(11)
+    @OptIn(org.jetbrains.kotlin.gradle.dsl.abi.ExperimentalAbiValidation::class)
+    abiValidation()
+}
 java { toolchain { languageVersion.set(JavaLanguageVersion.of(11)) } }
 tasks.test {
     useJUnitPlatform()

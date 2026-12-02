@@ -26,6 +26,8 @@ dependencies {
 
 kotlin {
     jvmToolchain(11)
+    @OptIn(org.jetbrains.kotlin.gradle.dsl.abi.ExperimentalAbiValidation::class)
+    abiValidation()
 }
 
 java {

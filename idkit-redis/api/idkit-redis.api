@@ -1,0 +1,81 @@
+public final class io/github/dornol/idkit/redis/MicrometerRedisLeaseMetrics : io/github/dornol/idkit/redis/RedisLeaseMetrics {
+	public fun <init> (Lio/micrometer/core/instrument/MeterRegistry;Ljava/lang/String;)V
+	public synthetic fun <init> (Lio/micrometer/core/instrument/MeterRegistry;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun acquired ()V
+	public fun acquisitionFailed ()V
+	public fun activeLeases (I)V
+	public fun heartbeatFailed ()V
+	public fun heartbeatSucceeded ()V
+	public fun released ()V
+}
+
+public final class io/github/dornol/idkit/redis/NoopRedisLeaseMetrics : io/github/dornol/idkit/redis/RedisLeaseMetrics {
+	public static final field INSTANCE Lio/github/dornol/idkit/redis/NoopRedisLeaseMetrics;
+	public fun acquired ()V
+	public fun acquisitionFailed ()V
+	public fun activeLeases (I)V
+	public fun heartbeatFailed ()V
+	public fun heartbeatSucceeded ()V
+	public fun released ()V
+}
+
+public final class io/github/dornol/idkit/redis/RedisFencedScriptExecutor {
+	public fun <init> (Lio/lettuce/core/api/sync/RedisCommands;Ljava/lang/String;)V
+	public synthetic fun <init> (Lio/lettuce/core/api/sync/RedisCommands;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun execute (Ljava/lang/String;JLjava/lang/String;[Ljava/lang/String;[Ljava/lang/String;)Lio/github/dornol/idkit/worker/FencedOperationResult;
+	public static synthetic fun execute$default (Lio/github/dornol/idkit/redis/RedisFencedScriptExecutor;Ljava/lang/String;JLjava/lang/String;[Ljava/lang/String;[Ljava/lang/String;ILjava/lang/Object;)Lio/github/dornol/idkit/worker/FencedOperationResult;
+}
+
+public final class io/github/dornol/idkit/redis/RedisFencingTokenValidator : io/github/dornol/idkit/worker/FencingTokenValidator {
+	public fun <init> (Lio/lettuce/core/api/sync/RedisCommands;Ljava/lang/String;)V
+	public synthetic fun <init> (Lio/lettuce/core/api/sync/RedisCommands;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun accept (Ljava/lang/String;J)Z
+	public fun current (Ljava/lang/String;)Ljava/lang/Long;
+	public fun requireNewer (Ljava/lang/String;J)V
+}
+
+public abstract interface class io/github/dornol/idkit/redis/RedisLeaseFailureListener {
+	public abstract fun onFailure (IILjava/lang/Throwable;)V
+}
+
+public abstract interface class io/github/dornol/idkit/redis/RedisLeaseMetrics {
+	public abstract fun acquired ()V
+	public abstract fun acquisitionFailed ()V
+	public abstract fun activeLeases (I)V
+	public abstract fun heartbeatFailed ()V
+	public abstract fun heartbeatSucceeded ()V
+	public abstract fun released ()V
+}
+
+public final class io/github/dornol/idkit/redis/RedisLeaseStatus {
+	public fun <init> (IILjava/lang/String;Ljava/lang/String;JJ)V
+	public final fun component1 ()I
+	public final fun component2 ()I
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun component5 ()J
+	public final fun component6 ()J
+	public final fun copy (IILjava/lang/String;Ljava/lang/String;JJ)Lio/github/dornol/idkit/redis/RedisLeaseStatus;
+	public static synthetic fun copy$default (Lio/github/dornol/idkit/redis/RedisLeaseStatus;IILjava/lang/String;Ljava/lang/String;JJILjava/lang/Object;)Lio/github/dornol/idkit/redis/RedisLeaseStatus;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDatacenterId ()I
+	public final fun getFencingToken ()J
+	public final fun getOwner ()Ljava/lang/String;
+	public final fun getRemainingTtlMillis ()J
+	public final fun getTokenFingerprint ()Ljava/lang/String;
+	public final fun getWorkerId ()I
+	public fun hashCode ()I
+	public final fun isHeld ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/github/dornol/idkit/redis/RedisWorkerIdLeaseStore : io/github/dornol/idkit/worker/WorkerIdLeaseStore, java/lang/AutoCloseable {
+	public fun <init> (Lio/lettuce/core/api/sync/RedisCommands;Ljava/util/concurrent/ScheduledExecutorService;Ljava/lang/String;Ljava/security/SecureRandom;Lio/github/dornol/idkit/redis/RedisLeaseFailureListener;Lio/github/dornol/idkit/redis/RedisLeaseMetrics;Ljava/lang/Long;)V
+	public synthetic fun <init> (Lio/lettuce/core/api/sync/RedisCommands;Ljava/util/concurrent/ScheduledExecutorService;Ljava/lang/String;Ljava/security/SecureRandom;Lio/github/dornol/idkit/redis/RedisLeaseFailureListener;Lio/github/dornol/idkit/redis/RedisLeaseMetrics;Ljava/lang/Long;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun acquireAny (IILjava/lang/String;JIJ)Lio/github/dornol/idkit/worker/WorkerIdLease;
+	public static synthetic fun acquireAny$default (Lio/github/dornol/idkit/redis/RedisWorkerIdLeaseStore;IILjava/lang/String;JIJILjava/lang/Object;)Lio/github/dornol/idkit/worker/WorkerIdLease;
+	public fun close ()V
+	public final fun inspect (II)Lio/github/dornol/idkit/redis/RedisLeaseStatus;
+	public fun tryAcquire (IILjava/lang/String;J)Lio/github/dornol/idkit/worker/WorkerIdLease;
+}
+

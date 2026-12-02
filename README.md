@@ -262,9 +262,10 @@ Build and test locally:
 The published library targets Java 11. Building with JDK 17 or newer is recommended;
 Kotlin 2.4.10 also supports running the build on JDK 25.
 
-Public API compatibility is checked automatically during `check` via Kotlin ABI validation.
-When an intentional public API change is made, review it and update the reference dump with
-`./gradlew updateKotlinAbi`.
+Public API compatibility is checked automatically during `check` via Kotlin ABI validation for
+the core, `idkit-jdbc`, `idkit-redis`, and `idkit-spring-boot-autoconfigure` modules (reference
+dumps live in each module's `api/` directory). When an intentional public API change is made,
+review it and update the reference dumps with `./gradlew updateKotlinAbi`.
 
 ## Usage
 
