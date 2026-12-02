@@ -17,7 +17,6 @@ class IdKitProperties {
     var datacenterId: Int = 0
     var owner: String = defaultOwner()
     var leaseTtl: Duration = Duration.ofSeconds(30)
-    var heartbeatFailureThreshold: Int = 1
     /** Optional heartbeat interval; defaults to one-third of the lease TTL. */
     var heartbeatInterval: Duration? = null
     /** Random delay before startup lease acquisition; disabled by default. */

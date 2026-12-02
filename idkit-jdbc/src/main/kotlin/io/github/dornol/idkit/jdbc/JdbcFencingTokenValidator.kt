@@ -80,8 +80,7 @@ class JdbcFencingTokenValidator(
      */
     private fun acceptMySql(resource: String, fencingToken: Long): Boolean =
         dataSource.connection.use { connection ->
-            connection.autoCommit = false
-            try {
+            connection.inManualTransaction {
                 val inserted = connection.prepareStatement(
                     "INSERT IGNORE INTO $tableName (resource_key, fencing_token) VALUES (?, ?)",
                 ).use { statement ->
@@ -119,9 +118,6 @@ class JdbcFencingTokenValidator(
                     connection.rollback()
                     false
                 }
-            } catch (failure: Exception) {
-                connection.rollback()
-                throw failure
             }
         }
 

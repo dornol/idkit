@@ -72,7 +72,6 @@ class JdbcIdKitAutoConfiguration {
             log.error("idkit JDBC worker lease lost: workerId={}, datacenterId={}", workerId, datacenterId, cause)
         },
         metrics = metrics,
-        heartbeatFailureThreshold = properties.heartbeatFailureThreshold,
         clockSkewAllowanceMillis = properties.jdbc.clockSkewAllowance.toMillis(),
         statementTimeoutSeconds = properties.backendOperationTimeout.seconds.coerceAtLeast(1).toInt(),
         heartbeatIntervalMillis = properties.heartbeatInterval?.toMillis(),
@@ -159,22 +158,6 @@ class JdbcIdKitAutoConfiguration {
     private fun ApplicationContext.idKitDataSource(properties: IdKitProperties): DataSource =
         properties.jdbc.dataSourceBeanName?.let { getBean(it, DataSource::class.java) }
             ?: getBean(DataSource::class.java)
-
-    private fun validateHeartbeatInterval(properties: IdKitProperties) {
-        val interval = properties.heartbeatInterval ?: return
-        require(!interval.isZero && !interval.isNegative) {
-            "idkit.heartbeat-interval must be positive"
-        }
-        val intervalMillis = interval.toMillis()
-        require(
-            intervalMillis > 0 &&
-                    runCatching {
-                        Math.multiplyExact(intervalMillis, properties.heartbeatFailureThreshold.toLong())
-                    }.getOrDefault(Long.MAX_VALUE) < properties.leaseTtl.toMillis()
-        ) {
-            "idkit.heartbeat-interval and heartbeat-failure-threshold must detect lease loss before lease-ttl"
-        }
-    }
 
     private fun IdKitProperties.Dialect.toDialect(): JdbcLeaseDialect = when (this) {
         IdKitProperties.Dialect.POSTGRESQL -> JdbcLeaseDialect.POSTGRESQL

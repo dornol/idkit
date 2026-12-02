@@ -7,7 +7,58 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-No unreleased changes.
+### Changed
+
+- **Behavior change:** Redis and JDBC leases are invalidated on the *first* heartbeat that
+  proves ownership was lost (key/row now held by another owner). Previously a failure threshold
+  of 2 kept emitting ids for one more heartbeat while another process could already own the
+  worker id.
+
+### Removed
+
+- **Breaking:** the `heartbeatFailureThreshold` constructor parameter of
+  `JdbcWorkerIdLeaseStore` / `RedisWorkerIdLeaseStore` and the Spring Boot property
+  `idkit.heartbeat-failure-threshold`. With ownership loss failing closed immediately and
+  transient errors bounded by the local lease deadline, it no longer had any effect. Remove it
+  from constructor calls; a leftover Spring property is ignored by binding and flagged by IDE
+  metadata. To tolerate more transient renewal failures, shorten `heartbeatIntervalMillis` /
+  `idkit.heartbeat-interval`, which now only needs to be shorter than the lease TTL.
+- **Behavior change:** `WorkerIdSource.parseOrdinal` / `fromPodOrdinal` throw
+  `IllegalArgumentException` when the StatefulSet ordinal does not fit in `bits`, instead of
+  masking it onto another pod's worker id.
+- `JdbcWorkerIdLeaseStore.acquireAny` gains `initializeSchema` (default `true`) to skip DDL when
+  the schema is managed by migrations, and runs the DDL at most once per store and slot range.
+- Spring Boot: `idkit.backend` combined with a lease-less `idkit.generator.type` (UUID_V7, ULID,
+  NANOID) now fails validation with a clear message.
+
+### Fixed
+
+- Spring Boot JDBC/Redis lease Micrometer meters were registered under the literal name
+  `${properties.metrics.prefix}...` instead of the configured prefix.
+- Redis leases derived their local deadline from the response time, overestimating ownership by
+  the round-trip latency; the deadline is now anchored to the request time.
+- `RecoveringLeasedIdGenerator`: a failure while releasing the expired lease no longer closes the
+  freshly acquired replacement, and throwing metrics callbacks or unexpected errors can no longer
+  stop the recovery loop permanently.
+- `RecoveringLeasedIdGenerator` keeps the existing generator when it reacquires the same
+  `(workerId, datacenterId)` instead of building a fresh one, which could re-emit ids from a
+  window where the old generator ran ahead of the wall clock.
+- A throwing `JdbcLeaseMetrics` / `RedisLeaseMetrics` sink can no longer cancel the lease
+  heartbeat (letting the lease lapse, or delaying detection of an ownership loss until the local
+  deadline) or make lease acquisition fail.
+- Flake/Snowflake with `timestampDivisor > 1` measured clock drift as whole slices: a 1 ms
+  regression across a slice boundary was treated as a full slice and threw, and sequence
+  overflow threw instead of waiting when a slice was wider than `clockRegressionTolerance`.
+- The `idkit` actuator endpoint now reports the lease selected by recovery and no longer fails
+  startup when the application defines several `IdGenerator` beans.
+- `UuidV7Parser.isValid(CharSequence)` / `@ValidUuidV7` reject non-canonical strings such as
+  `0-0-7000-8000-0` that `UUID.fromString` accepts.
+- JDBC helpers restore the connection's auto-commit mode before returning it to the pool, and a
+  failed lease construction no longer counts as two acquisition failures.
+- `RedisFencedScriptExecutor` advances the fencing token even when the operation script uses
+  `return`.
+- `UlidIdGenerator` rejects clocks outside the 48-bit range instead of emitting a wrapped
+  timestamp; `FlakeIdParser.timestampOf` rejects ids whose timestamp overflows.
 
 ## [3.2.2] - 2026-08-14
 

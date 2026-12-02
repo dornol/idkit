@@ -596,4 +596,72 @@ class FlakeIdGeneratorTest {
             assertEquals(i.toLong(), parser.sequenceOf(id), "sequence must equal batch index $i")
         }
     }
+
+    // --- timestampDivisor > clockRegressionTolerance -------------------------------------------
+
+    private val secondBoundary = 1_700_000_000_000L // divisible by 1000
+
+    private fun coarseGenerator(
+        clock: java.time.Clock,
+        listener: RecordingListener = RecordingListener(),
+        workerIdBits: Int = 5,
+    ) = FlakeIdGenerator(
+        timestampBits = 41,
+        datacenterIdBits = 5,
+        workerIdBits = workerIdBits,
+        timestampDivisor = 1000L,
+        datacenterId = 0,
+        workerId = 0,
+        clock = clock,
+        listener = listener,
+    )
+
+    @Test
+    fun `coarse divisor absorbs a 1 ms regression across a slice boundary`() {
+        val clock = TestClock(secondBoundary)
+        val listener = RecordingListener()
+        val gen = coarseGenerator(clock, listener)
+        val first = gen.nextId()
+
+        clock.regress(1L) // now in the previous 1-second slice, but only 1 ms behind
+        val second = gen.nextId()
+
+        assertTrue(second > first, "absorbed regression must keep ids increasing")
+        assertEquals(1L, listener.lastDriftMillis, "drift must be the real 1 ms, not a whole slice")
+    }
+
+    @Test
+    fun `coarse divisor still throws when the real regression exceeds tolerance`() {
+        val clock = TestClock(secondBoundary)
+        val listener = RecordingListener()
+        val gen = coarseGenerator(clock, listener)
+        gen.nextId()
+
+        clock.regress(11L)
+        val ex = assertThrows<ClockMovedBackwardsException> { gen.nextId() }
+        assertEquals(1L, ex.driftAmount, "driftAmount stays in slice units")
+        assertEquals(1000L, ex.timestampDivisor)
+        assertEquals(11L, listener.lastDriftMillis)
+    }
+
+    @Test
+    fun `tolerant mode waits for the next slice instead of throwing on throughput overflow`() {
+        // Clock advances 1 ms per read, starting mid-slice: borrowing a whole 1 s slice would
+        // lead the wall clock by ~500 ms (> 10 ms tolerance), so the generator must wait.
+        val ticking = object : java.time.Clock() {
+            private val now = AtomicLong(secondBoundary + 500)
+            override fun millis(): Long = now.getAndIncrement()
+            override fun instant(): Instant = Instant.ofEpochMilli(millis())
+            override fun getZone(): java.time.ZoneId = java.time.ZoneOffset.UTC
+            override fun withZone(zone: java.time.ZoneId?): java.time.Clock = this
+        }
+        val gen = coarseGenerator(ticking, workerIdBits = 15)
+        assertEquals(2, gen.sequenceBits, "4 ids per slice forces overflow quickly")
+
+        val ids = List(10) { gen.nextId() }
+        for (i in 1 until ids.size) assertTrue(ids[i] > ids[i - 1], "ids must strictly increase at i=$i")
+        val parser = FlakeIdParser.of(gen)
+        assertEquals(Instant.ofEpochMilli(secondBoundary), parser.timestampOf(ids[0]))
+        assertEquals(Instant.ofEpochMilli(secondBoundary + 2000), parser.timestampOf(ids.last()))
+    }
 }

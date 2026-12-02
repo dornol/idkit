@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.assertThrows
 import org.testcontainers.containers.GenericContainer
+import org.testcontainers.containers.wait.strategy.Wait
 import org.testcontainers.utility.DockerImageName
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -43,6 +44,8 @@ class RedisWorkerIdLeaseStoreIntegrationTest {
 
         redis = GenericContainer(DockerImageName.parse("redis:7-alpine"))
             .withExposedPorts(6379)
+            // An open mapped port is not proof that Redis answers yet; wait for the server itself.
+            .waitingFor(Wait.forLogMessage(".*Ready to accept connections.*", 1))
         redis.start()
         client = RedisClient.create("redis://${redis.host}:${redis.getMappedPort(6379)}")
         connection = client.connect()
@@ -195,37 +198,211 @@ class RedisWorkerIdLeaseStoreIntegrationTest {
     }
 
     @Test
-    fun `heartbeat tolerates one transient ownership failure when threshold is two`() {
+    fun `ownership loss invalidates the lease on the first failed heartbeat`() {
         val key = "test:threshold:2:11:0"
         val heartbeatFailures = AtomicInteger()
-        val heartbeatSuccesses = AtomicInteger()
         val resilientStore = RedisWorkerIdLeaseStore(
             connection.sync(),
             scheduler,
             keyPrefix = "test:threshold:2",
-            heartbeatFailureThreshold = 2,
             metrics = object : RedisLeaseMetrics {
                 override fun acquired() = Unit
                 override fun acquisitionFailed() = Unit
-                override fun heartbeatSucceeded() { heartbeatSuccesses.incrementAndGet() }
+                override fun heartbeatSucceeded() = Unit
                 override fun heartbeatFailed() { heartbeatFailures.incrementAndGet() }
                 override fun released() = Unit
                 override fun activeLeases(count: Int) = Unit
             },
         )
         val lease = resilientStore.tryAcquire(0, 11, "resilient", 900)!!
-        val storedToken = connection.sync().get(key)!!
+        // Another owner now holds the key: a definitive loss, not a transient backend error.
         connection.sync().set(key, "foreign")
 
-        eventually { heartbeatFailures.get() == 1 }
-        assertTrue(lease.isValid)
-
-        connection.sync().set(key, storedToken)
-        eventually { heartbeatSuccesses.get() >= 1 && lease.isValid }
-        assertTrue(lease.isValid)
+        eventually { !lease.isValid }
+        assertEquals(1, heartbeatFailures.get(), "the first definitive loss must invalidate the lease")
         lease.close()
+        assertEquals("foreign", connection.sync().get(key), "an invalidated lease must not release a foreign key")
         connection.sync().del(key, "test:threshold:2:fence:11:0")
     }
+
+    @Test
+    fun `local deadline is anchored to request time so slow responses cannot extend it`() {
+        val prefix = "test:latency"
+        val key = "$prefix:14:0"
+        val delayNextEval = AtomicBoolean(true)
+        val slowCommands = delayedEvalCommands(connection.sync(), delayNextEval, delayMillis = 400)
+        val latencyStore = RedisWorkerIdLeaseStore(
+            slowCommands,
+            scheduler,
+            keyPrefix = prefix,
+        )
+        try {
+            val lease = latencyStore.tryAcquire(0, 14, "latency", 1_000)!!
+            val localRemaining = lease.remainingTtlMillis!!
+            val redisRemaining = connection.sync().pttl(key)!!
+            // Redis started its TTL ~400 ms before the response arrived. The local view must not
+            // claim more remaining time than Redis actually has (small margin for scheduling).
+            assertTrue(
+                localRemaining <= redisRemaining + 50,
+                "local=${localRemaining}ms must not exceed redis=${redisRemaining}ms",
+            )
+            lease.close()
+        } finally {
+            latencyStore.close()
+            connection.sync().del(key, "$prefix:fence:14:0")
+        }
+    }
+
+    // --- throwing metrics must not affect the heartbeat ----------------------------------------
+
+    /** Metrics sink whose selected callbacks throw; counts heartbeat failures before throwing. */
+    private class ThrowingRedisMetrics(
+        private val throwOnAcquire: Boolean,
+        private val throwOnHeartbeat: Boolean,
+    ) : RedisLeaseMetrics {
+        val heartbeatFailures = AtomicInteger()
+        val heartbeatSuccesses = AtomicInteger()
+        override fun acquired() { if (throwOnAcquire) error("metrics down: acquired") }
+        override fun acquisitionFailed() { if (throwOnAcquire) error("metrics down: acquisitionFailed") }
+        override fun heartbeatSucceeded() {
+            heartbeatSuccesses.incrementAndGet()
+            if (throwOnHeartbeat) error("metrics down: heartbeatSucceeded")
+        }
+        override fun heartbeatFailed() {
+            heartbeatFailures.incrementAndGet()
+            if (throwOnHeartbeat) error("metrics down: heartbeatFailed")
+        }
+        override fun released() { if (throwOnAcquire) error("metrics down: released") }
+        override fun activeLeases(count: Int) { if (throwOnAcquire) error("metrics down: activeLeases") }
+    }
+
+    @Test
+    fun `lease is acquired and keeps renewing when every metrics callback throws`() {
+        val prefix = "test:metrics-all"
+        val metrics = ThrowingRedisMetrics(throwOnAcquire = true, throwOnHeartbeat = true)
+        val metricsStore = RedisWorkerIdLeaseStore(connection.sync(), scheduler, keyPrefix = prefix, metrics = metrics)
+        try {
+            val lease = metricsStore.tryAcquire(0, 15, "metrics-all", 600)
+            assertNotNull(lease, "a throwing metrics sink must not make acquisition fail")
+
+            // Well past two TTLs: only an uninterrupted heartbeat keeps the lease alive.
+            Thread.sleep(1_500)
+            assertTrue(metrics.heartbeatSuccesses.get() >= 3, "heartbeat must keep running: ${metrics.heartbeatSuccesses}")
+            assertTrue(lease!!.isValid)
+            assertTrue(connection.sync().pttl("$prefix:15:0")!! > 0)
+            assertTrue(metricsStore.tryAcquire(0, 15, "rival", 600) == null)
+
+            assertDoesNotThrow { lease.close() }
+            assertFalse(metricsStore.inspect(0, 15).isHeld, "close must still release the key")
+        } finally {
+            metricsStore.close()
+            connection.sync().del("$prefix:15:0", "$prefix:fence:15:0")
+        }
+    }
+
+    @Test
+    fun `transient backend errors with a throwing failure metric do not stop the heartbeat`() {
+        val prefix = "test:metrics-transient"
+        val failEvals = AtomicBoolean(false)
+        val metrics = ThrowingRedisMetrics(throwOnAcquire = false, throwOnHeartbeat = true)
+        val flakyStore = RedisWorkerIdLeaseStore(
+            failingEvalCommands(connection.sync(), failEvals),
+            scheduler,
+            keyPrefix = prefix,
+            metrics = metrics,
+        )
+        try {
+            val lease = flakyStore.tryAcquire(0, 16, "metrics-transient", 900)!!
+            failEvals.set(true)
+            eventually { metrics.heartbeatFailures.get() >= 1 }
+            failEvals.set(false)
+
+            // Before the fix the first throwing heartbeatFailed() cancelled the periodic task and
+            // the lease lapsed at its local deadline (900 ms). It must now renew again.
+            val successesAfterOutage = metrics.heartbeatSuccesses.get()
+            Thread.sleep(1_500)
+            assertTrue(metrics.heartbeatSuccesses.get() > successesAfterOutage, "heartbeat must resume")
+            assertTrue(lease.isValid, "lease must survive a transient outage shorter than its TTL")
+            lease.close()
+        } finally {
+            flakyStore.close()
+            connection.sync().del("$prefix:16:0", "$prefix:fence:16:0")
+        }
+    }
+
+    @Test
+    fun `ownership loss is detected by the heartbeat even when metrics throw`() {
+        val prefix = "test:metrics-loss"
+        val key = "$prefix:17:0"
+        val causes = CopyOnWriteArrayList<Throwable>()
+        val metrics = ThrowingRedisMetrics(throwOnAcquire = false, throwOnHeartbeat = true)
+        val lossStore = RedisWorkerIdLeaseStore(
+            connection.sync(),
+            scheduler,
+            keyPrefix = prefix,
+            metrics = metrics,
+            failureListener = RedisLeaseFailureListener { _, _, cause -> causes += cause },
+        )
+        try {
+            // TTL 3 s, heartbeat every 1 s: the heartbeat must notice the loss long before the
+            // local deadline would invalidate the lease on its own.
+            val lease = lossStore.tryAcquire(0, 17, "metrics-loss", 3_000)!!
+            connection.sync().set(key, "foreign")
+
+            eventually(timeoutMillis = 2_500) { causes.isNotEmpty() }
+            assertEquals(1, causes.size)
+            assertTrue(
+                causes.single().message!!.contains("was lost"),
+                "must be invalidated by the heartbeat, not by the local deadline: ${causes.single().message}",
+            )
+            assertFalse(lease.isValid)
+            lease.close()
+            assertEquals("foreign", connection.sync().get(key))
+        } finally {
+            lossStore.close()
+            connection.sync().del(key, "$prefix:fence:17:0")
+        }
+    }
+
+    /** Wraps [delegate] so every `eval` fails with a connection-style error while [failing] is set. */
+    @Suppress("UNCHECKED_CAST")
+    private fun failingEvalCommands(
+        delegate: io.lettuce.core.api.sync.RedisCommands<String, String>,
+        failing: AtomicBoolean,
+    ): io.lettuce.core.api.sync.RedisCommands<String, String> =
+        java.lang.reflect.Proxy.newProxyInstance(
+            javaClass.classLoader,
+            arrayOf(io.lettuce.core.api.sync.RedisCommands::class.java),
+        ) { _, method, args ->
+            if (method.name == "eval" && failing.get()) {
+                throw io.lettuce.core.RedisConnectionException("simulated connection loss")
+            }
+            try {
+                method.invoke(delegate, *(args ?: emptyArray()))
+            } catch (e: java.lang.reflect.InvocationTargetException) {
+                throw e.targetException
+            }
+        } as io.lettuce.core.api.sync.RedisCommands<String, String>
+
+    /** Wraps [delegate] so the next `eval` sleeps *after* Redis executed it (slow response). */
+    @Suppress("UNCHECKED_CAST")
+    private fun delayedEvalCommands(
+        delegate: io.lettuce.core.api.sync.RedisCommands<String, String>,
+        delayNext: AtomicBoolean,
+        delayMillis: Long,
+    ): io.lettuce.core.api.sync.RedisCommands<String, String> =
+        java.lang.reflect.Proxy.newProxyInstance(
+            javaClass.classLoader,
+            arrayOf(io.lettuce.core.api.sync.RedisCommands::class.java),
+        ) { _, method, args ->
+            val result = try {
+                method.invoke(delegate, *(args ?: emptyArray()))
+            } catch (e: java.lang.reflect.InvocationTargetException) {
+                throw e.targetException
+            }
+            if (method.name == "eval" && delayNext.getAndSet(false)) Thread.sleep(delayMillis)
+            result
+        } as io.lettuce.core.api.sync.RedisCommands<String, String>
 
     @Test
     fun `release backend failure does not escape close and invalidates locally`() {
@@ -360,6 +537,24 @@ class RedisWorkerIdLeaseStoreIntegrationTest {
         )
         assertEquals("value-10", connection.sync().get("test:fenced-script:value"))
         connection.sync().del("test:fenced-script:orders", "test:fenced-script:value")
+    }
+
+    @Test
+    fun `Redis fenced script advances the token even when the operation returns early`() {
+        val executor = RedisFencedScriptExecutor(connection.sync(), "test:fenced-return")
+        val operation = "redis.call('set', KEYS[2], ARGV[2]); return 'done' -- trailing comment"
+
+        assertEquals(
+            io.github.dornol.idkit.worker.FencedOperationResult.APPLIED,
+            executor.execute("orders", 5, operation, arrayOf("test:fenced-return:value"), arrayOf("v5")),
+        )
+        assertEquals("5", connection.sync().get("test:fenced-return:orders"), "token must advance")
+        assertEquals(
+            io.github.dornol.idkit.worker.FencedOperationResult.REJECTED_STALE,
+            executor.execute("orders", 5, operation, arrayOf("test:fenced-return:value"), arrayOf("again")),
+        )
+        assertEquals("v5", connection.sync().get("test:fenced-return:value"))
+        connection.sync().del("test:fenced-return:orders", "test:fenced-return:value")
     }
 
     @Test

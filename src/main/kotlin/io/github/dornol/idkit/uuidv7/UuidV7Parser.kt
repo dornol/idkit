@@ -45,19 +45,38 @@ object UuidV7Parser : IdParser<UUID, UuidV7Components> {
     override fun isValid(value: UUID): Boolean = value.version() == 7 && value.variant() == 2
 
     /**
-     * Returns `true` iff [text] parses via [UUID.fromString] and the resulting UUID is v7.
+     * Returns `true` iff [text] is a canonical 36-character UUID string (`8-4-4-4-12` hex
+     * digits, either case) whose version is 7 and variant is RFC 9562.
      * Does not throw; returns `false` on malformed input.
+     *
+     * [UUID.fromString] alone is not used as the format check because it accepts
+     * non-canonical forms such as `0-0-7000-8000-0` or signed segments.
      *
      * @since 2.3.0
      */
     @JvmStatic
     fun isValid(text: CharSequence): Boolean {
+        if (!isCanonicalUuidText(text)) return false
         val parsed = try {
             UUID.fromString(text.toString())
         } catch (_: IllegalArgumentException) {
             return false
         }
         return isValid(parsed)
+    }
+
+    private fun isCanonicalUuidText(text: CharSequence): Boolean {
+        if (text.length != 36) return false
+        for (i in 0 until 36) {
+            val c = text[i]
+            val ok = if (i == 8 || i == 13 || i == 18 || i == 23) {
+                c == '-'
+            } else {
+                c in '0'..'9' || c in 'a'..'f' || c in 'A'..'F'
+            }
+            if (!ok) return false
+        }
+        return true
     }
 
     /** Returns the 12-bit dedicated monotonic counter from `rand_a`. */

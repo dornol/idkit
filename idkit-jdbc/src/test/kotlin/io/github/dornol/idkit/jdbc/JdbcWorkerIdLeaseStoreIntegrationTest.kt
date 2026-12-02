@@ -21,6 +21,7 @@ import org.junit.jupiter.api.assertThrows
 import org.postgresql.ds.PGSimpleDataSource
 import org.testcontainers.DockerClientFactory
 import org.testcontainers.containers.GenericContainer
+import org.testcontainers.containers.wait.strategy.Wait
 import org.testcontainers.utility.DockerImageName
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
@@ -49,6 +50,9 @@ class JdbcWorkerIdLeaseStoreIntegrationTest {
             .withEnv("POSTGRES_USER", "idkit")
             .withEnv("POSTGRES_PASSWORD", "idkit")
             .withExposedPorts(5432)
+            // The image starts a temporary server for initdb first, so the readiness line is
+            // logged twice; only the second one means the real server accepts connections.
+            .waitingFor(Wait.forLogMessage(".*database system is ready to accept connections.*", 2))
         postgres.start()
 
         dataSource = PGSimpleDataSource().apply {
@@ -231,7 +235,7 @@ class JdbcWorkerIdLeaseStoreIntegrationTest {
     }
 
     @Test
-    fun `heartbeat tolerates one transient failure when threshold is two`() {
+    fun `heartbeat tolerates a transient backend outage until the local deadline`() {
         store.initialize(1, 31)
         val failed = AtomicBoolean(false)
         val heartbeatFailures = AtomicInteger()
@@ -241,7 +245,6 @@ class JdbcWorkerIdLeaseStoreIntegrationTest {
             scheduler = scheduler,
             dialect = JdbcLeaseDialect.POSTGRESQL,
             tableName = "idkit_test_worker_lease",
-            heartbeatFailureThreshold = 2,
             metrics = object : JdbcLeaseMetrics {
                 override fun acquired() = Unit
                 override fun acquisitionFailed() = Unit
@@ -365,6 +368,38 @@ class JdbcWorkerIdLeaseStoreIntegrationTest {
         }, lease!!)
         assertThrows<IllegalStateException> { generator.nextId() }
         lease.close()
+    }
+
+    @Test
+    fun `ownership loss invalidates the lease on the first failed heartbeat`() {
+        store.initialize(1, 41)
+        val heartbeatFailures = AtomicInteger()
+        val thresholdStore = JdbcWorkerIdLeaseStore(
+            dataSource = dataSource,
+            scheduler = scheduler,
+            dialect = JdbcLeaseDialect.POSTGRESQL,
+            tableName = "idkit_test_worker_lease",
+            metrics = object : JdbcLeaseMetrics {
+                override fun acquired() = Unit
+                override fun acquisitionFailed() = Unit
+                override fun heartbeatSucceeded() = Unit
+                override fun heartbeatFailed() { heartbeatFailures.incrementAndGet() }
+                override fun released() = Unit
+                override fun activeLeases(count: Int) = Unit
+            },
+        )
+        val lease = thresholdStore.tryAcquire(0, 41, "threshold", 900)!!
+        // Another owner took the row: the heartbeat's owner-token match now updates zero rows.
+        dataSource.connection.use { connection ->
+            connection.prepareStatement(
+                "UPDATE idkit_test_worker_lease SET owner_token = 'foreign:token' WHERE datacenter_id = 41 AND worker_id = 0",
+            ).use { it.executeUpdate() }
+        }
+
+        eventually { !lease.isValid }
+        assertEquals(1, heartbeatFailures.get(), "the first definitive loss must invalidate the lease")
+        lease.close()
+        assertEquals("foreign", store.inspect(0, 41)!!.owner, "an invalidated lease must not release a foreign row")
     }
 
     @Test
@@ -522,6 +557,212 @@ class JdbcWorkerIdLeaseStoreIntegrationTest {
             error(message.removePrefix("Docker is unavailable; skipping ").removeSuffix(" tests"))
         }
         assumeTrue(available, message)
+    }
+
+    @Test
+    fun `connections are returned to the pool with auto-commit restored`() {
+        val physical = dataSource.connection
+        try {
+            val pooled = physical.asSingleConnectionPool()
+            val leaseStore = JdbcWorkerIdLeaseStore(
+                dataSource = pooled,
+                scheduler = scheduler,
+                dialect = JdbcLeaseDialect.POSTGRESQL,
+                tableName = "idkit_test_worker_lease",
+            )
+            leaseStore.initialize(1, 42)
+            assertTrue(physical.autoCommit, "initialize must restore auto-commit")
+
+            val lease = leaseStore.tryAcquire(0, 42, "autocommit", 5_000)!!
+            assertTrue(physical.autoCommit, "successful acquisition must restore auto-commit")
+            assertNull(leaseStore.tryAcquire(0, 42, "autocommit-rival", 5_000))
+            assertTrue(physical.autoCommit, "rejected acquisition must restore auto-commit")
+            lease.close()
+
+            val executor = JdbcFencedOperationExecutor(pooled, tableName = "idkit_test_fenced_ops")
+            executor.initialize()
+            assertEquals(FencedOperationResult.APPLIED, executor.execute("autocommit-resource", 1) {})
+            assertTrue(physical.autoCommit, "applied fenced operation must restore auto-commit")
+            assertEquals(FencedOperationResult.REJECTED_STALE, executor.execute("autocommit-resource", 1) {})
+            assertTrue(physical.autoCommit, "rejected fenced operation must restore auto-commit")
+            assertThrows<IllegalStateException> { executor.execute("autocommit-resource", 2) { error("boom") } }
+            assertTrue(physical.autoCommit, "failed fenced operation must restore auto-commit")
+        } finally {
+            physical.close()
+        }
+    }
+
+    @Test
+    fun `acquireAny can skip DDL and runs it only once by default`() {
+        store.initialize(2, 43)
+        val ddlStatements = AtomicInteger()
+        val ddlCounting = dataSource.countingCreateStatement(ddlStatements)
+        val noDdlStore = JdbcWorkerIdLeaseStore(
+            dataSource = ddlCounting,
+            scheduler = scheduler,
+            dialect = JdbcLeaseDialect.POSTGRESQL,
+            tableName = "idkit_test_worker_lease",
+        )
+
+        val withoutDdl = noDdlStore.acquireAny(2, 43, "no-ddl", 5_000, initializeSchema = false)
+        assertEquals(0, ddlStatements.get(), "initializeSchema=false must not run DDL")
+        withoutDdl.close()
+
+        val first = noDdlStore.acquireAny(2, 43, "ddl-once", 5_000)
+        val afterFirst = ddlStatements.get()
+        assertTrue(afterFirst > 0, "default acquireAny still initializes the schema")
+        val second = noDdlStore.acquireAny(2, 43, "ddl-once", 5_000)
+        assertEquals(afterFirst, ddlStatements.get(), "DDL must not rerun for the same slot range")
+        first.close()
+        second.close()
+    }
+
+    // --- throwing metrics must not affect the heartbeat ----------------------------------------
+
+    /** Metrics sink whose selected callbacks throw; counts heartbeat outcomes before throwing. */
+    private class ThrowingJdbcMetrics(
+        private val throwOnAcquire: Boolean,
+        private val throwOnHeartbeat: Boolean,
+    ) : JdbcLeaseMetrics {
+        val heartbeatFailures = AtomicInteger()
+        val heartbeatSuccesses = AtomicInteger()
+        override fun acquired() { if (throwOnAcquire) error("metrics down: acquired") }
+        override fun acquisitionFailed() { if (throwOnAcquire) error("metrics down: acquisitionFailed") }
+        override fun heartbeatSucceeded() {
+            heartbeatSuccesses.incrementAndGet()
+            if (throwOnHeartbeat) error("metrics down: heartbeatSucceeded")
+        }
+        override fun heartbeatFailed() {
+            heartbeatFailures.incrementAndGet()
+            if (throwOnHeartbeat) error("metrics down: heartbeatFailed")
+        }
+        override fun released() { if (throwOnAcquire) error("metrics down: released") }
+        override fun activeLeases(count: Int) { if (throwOnAcquire) error("metrics down: activeLeases") }
+    }
+
+    private fun metricsStore(
+        metrics: JdbcLeaseMetrics,
+        source: DataSource = dataSource,
+        failureListener: JdbcLeaseFailureListener = JdbcLeaseFailureListener { _, _, _ -> },
+    ) = JdbcWorkerIdLeaseStore(
+        dataSource = source,
+        scheduler = scheduler,
+        dialect = JdbcLeaseDialect.POSTGRESQL,
+        tableName = "idkit_test_worker_lease",
+        metrics = metrics,
+        failureListener = failureListener,
+    )
+
+    @Test
+    fun `JDBC lease is acquired and keeps renewing when every metrics callback throws`() {
+        store.initialize(1, 44)
+        val metrics = ThrowingJdbcMetrics(throwOnAcquire = true, throwOnHeartbeat = true)
+        val throwingStore = metricsStore(metrics)
+
+        val lease = throwingStore.tryAcquire(0, 44, "metrics-all", 600)
+        assertNotNull(lease, "a throwing metrics sink must not make acquisition fail")
+
+        Thread.sleep(1_500) // well past two TTLs: only an uninterrupted heartbeat keeps it alive
+        assertTrue(metrics.heartbeatSuccesses.get() >= 3, "heartbeat must keep running: ${metrics.heartbeatSuccesses}")
+        assertTrue(lease!!.isValid)
+        assertNull(throwingStore.tryAcquire(0, 44, "rival", 600))
+
+        assertDoesNotThrow { lease.close() }
+        assertFalse(store.inspect(0, 44)!!.isHeld, "close must still release the row")
+    }
+
+    @Test
+    fun `JDBC transient outage with a throwing failure metric does not stop the heartbeat`() {
+        store.initialize(1, 45)
+        val failed = AtomicBoolean(false)
+        val metrics = ThrowingJdbcMetrics(throwOnAcquire = false, throwOnHeartbeat = true)
+        val flakyStore = metricsStore(metrics, source = dataSource.withConnectionFailure(failed))
+
+        val lease = flakyStore.tryAcquire(0, 45, "metrics-transient", 900)!!
+        failed.set(true)
+        eventually { metrics.heartbeatFailures.get() >= 1 }
+        failed.set(false)
+
+        // Before the fix the first throwing heartbeatFailed() cancelled the periodic task and the
+        // lease lapsed at its local deadline (900 ms). It must now renew again.
+        val successesAfterOutage = metrics.heartbeatSuccesses.get()
+        Thread.sleep(1_500)
+        assertTrue(metrics.heartbeatSuccesses.get() > successesAfterOutage, "heartbeat must resume")
+        assertTrue(lease.isValid, "lease must survive a transient outage shorter than its TTL")
+        lease.close()
+    }
+
+    @Test
+    fun `JDBC ownership loss is detected by the heartbeat even when metrics throw`() {
+        store.initialize(1, 46)
+        val causes = CopyOnWriteArrayList<Throwable>()
+        val metrics = ThrowingJdbcMetrics(throwOnAcquire = false, throwOnHeartbeat = true)
+        val lossStore = metricsStore(metrics, failureListener = JdbcLeaseFailureListener { _, _, cause -> causes += cause })
+
+        // TTL 3 s, heartbeat every 1 s: the heartbeat must notice the loss long before the local
+        // deadline would invalidate the lease on its own.
+        val lease = lossStore.tryAcquire(0, 46, "metrics-loss", 3_000)!!
+        dataSource.connection.use { connection ->
+            connection.prepareStatement(
+                "UPDATE idkit_test_worker_lease SET owner_token = 'foreign:token' WHERE datacenter_id = 46 AND worker_id = 0",
+            ).use { it.executeUpdate() }
+        }
+
+        eventually(timeoutMillis = 2_500) { causes.isNotEmpty() }
+        assertEquals(1, causes.size)
+        assertTrue(
+            causes.single().message!!.contains("was lost"),
+            "must be invalidated by the heartbeat, not by the local deadline: ${causes.single().message}",
+        )
+        assertFalse(lease.isValid)
+        lease.close()
+        assertEquals("foreign", store.inspect(0, 46)!!.owner)
+    }
+
+    /** Hands out one physical connection whose `close()` is a no-op, like a pool would. */
+    private fun java.sql.Connection.asSingleConnectionPool(): DataSource {
+        val physical = this
+        val handle = Proxy.newProxyInstance(
+            java.sql.Connection::class.java.classLoader,
+            arrayOf(java.sql.Connection::class.java),
+        ) { _, method, args ->
+            if (method.name == "close") return@newProxyInstance null
+            try {
+                method.invoke(physical, *(args ?: emptyArray()))
+            } catch (e: java.lang.reflect.InvocationTargetException) {
+                throw e.targetException
+            }
+        } as java.sql.Connection
+        return Proxy.newProxyInstance(
+            DataSource::class.java.classLoader,
+            arrayOf(DataSource::class.java),
+        ) { _, method, _ ->
+            if (method.name == "getConnection") handle else throw UnsupportedOperationException(method.name)
+        } as DataSource
+    }
+
+    /** Counts `Connection.createStatement()` calls, which the store uses only for DDL. */
+    private fun DataSource.countingCreateStatement(counter: AtomicInteger): DataSource {
+        val delegate = this
+        return Proxy.newProxyInstance(
+            DataSource::class.java.classLoader,
+            arrayOf(DataSource::class.java),
+        ) { _, method, args ->
+            val result = method.invoke(delegate, *(args ?: emptyArray()))
+            if (method.name != "getConnection") return@newProxyInstance result
+            val connection = result as java.sql.Connection
+            Proxy.newProxyInstance(
+                java.sql.Connection::class.java.classLoader,
+                arrayOf(java.sql.Connection::class.java),
+            ) { _, connectionMethod, connectionArgs ->
+                if (connectionMethod.name == "createStatement") counter.incrementAndGet()
+                try {
+                    connectionMethod.invoke(connection, *(connectionArgs ?: emptyArray()))
+                } catch (e: java.lang.reflect.InvocationTargetException) {
+                    throw e.targetException
+                }
+            }
+        } as DataSource
     }
 
     private fun DataSource.withConnectionFailure(failed: AtomicBoolean): DataSource {

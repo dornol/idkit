@@ -20,8 +20,7 @@ class JdbcFencedOperationExecutor(
         require(resource.isNotBlank()) { "resource must not be blank" }
         require(fencingToken > 0) { "fencingToken must be > 0" }
         dataSource.connection.use { connection ->
-            connection.autoCommit = false
-            try {
+            connection.inManualTransaction {
                 val applied = if (dialect === JdbcLeaseDialect.MYSQL || dialect === JdbcLeaseDialect.MARIADB) {
                     advanceMySql(connection, resource, fencingToken)
                 } else {
@@ -49,9 +48,6 @@ class JdbcFencedOperationExecutor(
                 operation(connection)
                 connection.commit()
                 return FencedOperationResult.APPLIED
-            } catch (failure: Exception) {
-                connection.rollback()
-                throw failure
             }
         }
     }

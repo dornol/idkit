@@ -23,7 +23,7 @@ class JdbcMicrometerIdKitAutoConfiguration {
         registry: MeterRegistry,
         properties: IdKitProperties,
     ): JdbcLeaseMetrics = if (properties.metrics.enabled) {
-        MicrometerJdbcLeaseMetrics(registry, "\${properties.metrics.prefix}.jdbc.lease")
+        MicrometerJdbcLeaseMetrics(registry, "${properties.metrics.prefix}.jdbc.lease")
     } else {
         NoopJdbcLeaseMetrics
     }

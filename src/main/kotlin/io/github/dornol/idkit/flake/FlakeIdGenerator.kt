@@ -187,13 +187,17 @@ open class FlakeIdGenerator(
 
     /** Caller must hold this instance's monitor (guaranteed by `@Synchronized` on wrappers). */
     private fun nextIdLocked(): Long {
-        var timestamp = computeSlice(currentEpochMillis())
+        val nowMillis = currentEpochMillis()
+        var timestamp = computeSlice(nowMillis)
 
         if (timestamp < lastGeneratedTimestamp) {
-            val driftSlices = sliceDistance(lastGeneratedTimestamp, timestamp)
-            val driftMs = driftMillis(driftSlices)
+            // Measure the regression in real milliseconds — how far the wall clock sits behind
+            // the *start* of the last emitted slice — rather than `slices * divisor`. With a
+            // coarse divisor a 1 ms step back across a slice boundary is a 1 ms regression, not
+            // a full slice's worth.
+            val driftMs = leadMillis(lastGeneratedTimestamp, nowMillis)
             if (driftMs > toleranceMillis) {
-                reportClockRegression(driftSlices)
+                reportClockRegression(sliceDistance(lastGeneratedTimestamp, timestamp), driftMs)
             }
             // Absorb: notify observers, then pin to last-emitted so the sequence-advance path
             // below treats this as a same-slice re-entry.
@@ -260,57 +264,72 @@ open class FlakeIdGenerator(
      *    the spin (so a backwards jump never stalls the caller).
      *
      * Tolerant mode ([clockRegressionTolerance] is positive):
-     *  - Borrows immediately: returns `current + 1` without waiting for the wall clock to tick.
-     *    The caller's internal timestamp therefore leads the wall clock, bounded by the
-     *    tolerance. If the resulting lead would exceed [clockRegressionTolerance],
-     *    [ClockMovedBackwardsException] is thrown instead.
+     *  - Borrows immediately: returns `current + 1` without waiting for the wall clock to tick,
+     *    as long as the start of the borrowed slice leads the wall clock by at most
+     *    [clockRegressionTolerance] (measured in real milliseconds).
+     *  - If borrowing would exceed the budget and a slice is wider than the tolerance
+     *    (`timestampDivisor > tolerance`), it waits for the wall clock instead, as long as the
+     *    current slice leads the wall clock by no more than the tolerance (so the wait is
+     *    bounded). A whole coarse slice could never be borrowed, yet waiting is safe.
+     *  - Otherwise (narrow slices whose borrow budget is exhausted, or a regression beyond the
+     *    tolerance), [ClockMovedBackwardsException] is thrown.
      */
     private fun advanceToNextSlice(current: Long): Long {
-        // The loop only iterates in strict mode — tolerant mode always returns on the first
-        // trip (either the wall-clock moved on, or we borrow and return).
         while (true) {
-            val wallSlice = computeSlice(currentEpochMillis())
+            val nowMillis = currentEpochMillis()
+            val wallSlice = computeSlice(nowMillis)
             if (wallSlice > current) return wallSlice
 
             if (toleranceMillis > 0L) {
                 val borrowed = incrementSlice(current)
-                val driftSlices = sliceDistance(borrowed, wallSlice)
-                if (driftMillis(driftSlices) > toleranceMillis) {
-                    reportClockRegression(driftSlices)
+                val borrowLeadMs = leadMillis(borrowed, nowMillis)
+                if (borrowLeadMs <= toleranceMillis) return borrowed
+                // A slice wider than the budget can never be borrowed in full, so waiting is the
+                // only way forward; it is bounded because the current slice leads the wall clock
+                // by at most the tolerance. With narrow slices the borrow budget is meaningful
+                // and exhausting it is reported as a regression (pre-existing contract).
+                val canWait = timestampDivisor > toleranceMillis &&
+                        leadMillis(current, nowMillis) <= toleranceMillis
+                if (!canWait) {
+                    reportClockRegression(sliceDistance(borrowed, wallSlice), borrowLeadMs)
                 }
-                return borrowed
-            }
-
-            // Strict mode: a regression observed during the spin must fail fast instead of
-            // waiting out the backward jump.
-            if (wallSlice < current) {
-                reportClockRegression(sliceDistance(current, wallSlice))
+            } else if (wallSlice < current) {
+                // Strict mode: a regression observed during the spin must fail fast instead of
+                // waiting out the backward jump.
+                reportClockRegression(
+                    sliceDistance(current, wallSlice),
+                    leadMillis(current, nowMillis),
+                )
             }
             Thread.onSpinWait()
         }
     }
 
     /**
-     * Notifies the listener and throws [ClockMovedBackwardsException]. Takes the drift in
-     * *slices* (not ms) — this is what the call sites hold — and scales it to ms before
-     * calling the listener, so `IdGeneratorListener.onClockRegression` receives real
-     * wall-clock milliseconds regardless of [timestampDivisor].
+     * Notifies the listener and throws [ClockMovedBackwardsException]. The exception keeps
+     * reporting [driftSlices] (in [timestampDivisor] units) for compatibility, while the listener
+     * receives the real wall-clock lead in milliseconds.
      */
-    private fun reportClockRegression(driftSlices: Long): Nothing {
-        listener.onClockRegression(driftMillis(driftSlices))
+    private fun reportClockRegression(driftSlices: Long, driftMs: Long): Nothing {
+        listener.onClockRegression(driftMs)
         throw ClockMovedBackwardsException(
             driftAmount = driftSlices,
             timestampDivisor = timestampDivisor,
         )
     }
 
-    /** Converts a slice distance to milliseconds without silently wrapping Long. */
-    private fun driftMillis(driftSlices: Long): Long = try {
-        Math.multiplyExact(driftSlices, timestampDivisor)
+    /**
+     * Milliseconds by which the start of [slice] is ahead of [nowMillis]. Positive when the
+     * internal timestamp leads the wall clock.
+     */
+    private fun leadMillis(slice: Long, nowMillis: Long): Long = try {
+        Math.subtractExact(
+            Math.addExact(Math.multiplyExact(slice, timestampDivisor), epochStartMillis),
+            nowMillis,
+        )
     } catch (ex: ArithmeticException) {
         throw IllegalStateException(
-            "Clock drift exceeds the representable millisecond range: " +
-                    "slices=$driftSlices, divisor=$timestampDivisor",
+            "Clock drift exceeds the representable millisecond range: slice=$slice, now=$nowMillis",
             ex,
         )
     }

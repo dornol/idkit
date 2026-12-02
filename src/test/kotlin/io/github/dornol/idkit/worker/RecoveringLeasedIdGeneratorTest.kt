@@ -141,6 +141,239 @@ class RecoveringLeasedIdGeneratorTest {
         }
     }
 
+    @Test
+    fun `failure to release the old lease does not close the replacement`() {
+        val scheduler = Executors.newSingleThreadScheduledExecutor()
+        val first = TestLease(1, throwOnClose = true)
+        val replacement = TestLease(2)
+        val generator = RecoveringLeasedIdGenerator(
+            initialLease = first,
+            initialGenerator = generatorFor(first),
+            scheduler = scheduler,
+            recoveryRetryDelayMillis = 20,
+            acquire = { replacement },
+            generatorFactory = ::generatorFor,
+        )
+
+        try {
+            first.valid = false
+            eventually { generator.currentLease === replacement }
+            assertTrue(replacement.valid, "the freshly installed lease must stay open")
+            assertEquals(0, replacement.closeCalls.get())
+            assertEquals(2, generator.nextId())
+            assertEquals(null, generator.lastRecoveryFailure)
+            assertEquals(0L, generator.recoveryFailures)
+        } finally {
+            generator.close()
+            scheduler.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `throwing metrics callbacks do not disable recovery`() {
+        val scheduler = Executors.newSingleThreadScheduledExecutor()
+        val first = TestLease(1)
+        val replacement = TestLease(2)
+        val generator = RecoveringLeasedIdGenerator(
+            initialLease = first,
+            initialGenerator = generatorFor(first),
+            scheduler = scheduler,
+            recoveryRetryDelayMillis = 20,
+            acquire = { replacement },
+            generatorFactory = ::generatorFor,
+            metrics = object : LeaseRecoveryMetrics {
+                override fun recoveryAttempted() = error("metrics backend down")
+                override fun recoverySucceeded() = error("metrics backend down")
+                override fun recoveryFailed() = error("metrics backend down")
+                override fun recoveryActive(active: Boolean) = error("metrics backend down")
+            },
+        )
+
+        try {
+            first.valid = false
+            eventually { generator.currentLease === replacement }
+            assertEquals(2, generator.nextId())
+            assertTrue(!generator.isRecovering, "recovering flag must be reset after a tick")
+        } finally {
+            generator.close()
+            scheduler.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `recovery keeps running after a tick where metrics fail during cleanup`() {
+        val scheduler = Executors.newSingleThreadScheduledExecutor()
+        val first = TestLease(1)
+        val second = TestLease(2)
+        val third = TestLease(3)
+        val leases = java.util.ArrayDeque(listOf(second, third))
+        val generator = RecoveringLeasedIdGenerator(
+            initialLease = first,
+            initialGenerator = generatorFor(first),
+            scheduler = scheduler,
+            recoveryRetryDelayMillis = 20,
+            acquire = { leases.removeFirst() },
+            generatorFactory = ::generatorFor,
+            metrics = object : LeaseRecoveryMetrics {
+                override fun recoveryAttempted() = Unit
+                override fun recoverySucceeded() = Unit
+                override fun recoveryFailed() = Unit
+                override fun recoveryActive(active: Boolean) { if (!active) error("gauge update failed") }
+            },
+        )
+
+        try {
+            first.valid = false
+            eventually { generator.currentLease === second }
+            // A second loss must still be noticed: the schedule chain survived the failing tick.
+            second.valid = false
+            eventually { generator.currentLease === third }
+            assertEquals(3, generator.nextId())
+        } finally {
+            generator.close()
+            scheduler.shutdownNow()
+        }
+    }
+
+    // --- generator reuse for the same worker identity ------------------------------------------
+
+    /** Emits 0, 1, 2, … so a reset (a freshly built generator) is directly observable. */
+    private class CountingGenerator : IdGenerator<Long> {
+        private val next = java.util.concurrent.atomic.AtomicLong()
+        override fun nextId(): Long = next.getAndIncrement()
+    }
+
+    @Test
+    fun `reacquiring the same identity keeps the existing generator and skips the factory`() {
+        val scheduler = Executors.newSingleThreadScheduledExecutor()
+        val first = TestLease(workerId = 3, datacenterId = 1)
+        val sameIdentity = TestLease(workerId = 3, datacenterId = 1)
+        val initialGenerator = CountingGenerator()
+        val factoryCalls = AtomicInteger()
+        val generator = RecoveringLeasedIdGenerator<Long>(
+            initialLease = first,
+            initialGenerator = initialGenerator,
+            scheduler = scheduler,
+            recoveryRetryDelayMillis = 20,
+            acquire = { sameIdentity },
+            generatorFactory = { factoryCalls.incrementAndGet(); CountingGenerator() },
+        )
+
+        try {
+            assertEquals(listOf(0L, 1L, 2L), generator.nextIds(3))
+            first.valid = false
+            eventually { generator.currentLease === sameIdentity }
+
+            assertEquals(0, factoryCalls.get(), "factory must not be called for the same identity")
+            assertEquals(listOf(3L, 4L), generator.nextIds(2), "the sequence must continue, not restart")
+            assertEquals(0, sameIdentity.closeCalls.get(), "the new lease must stay open")
+            assertEquals(1, first.closeCalls.get(), "the lost lease is still released")
+        } finally {
+            generator.close()
+            scheduler.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `a different worker id builds a new generator through the factory`() {
+        val scheduler = Executors.newSingleThreadScheduledExecutor()
+        val first = TestLease(workerId = 3, datacenterId = 1)
+        val otherWorker = TestLease(workerId = 4, datacenterId = 1)
+        val factoryCalls = AtomicInteger()
+        val generator = RecoveringLeasedIdGenerator<Long>(
+            initialLease = first,
+            initialGenerator = CountingGenerator(),
+            scheduler = scheduler,
+            recoveryRetryDelayMillis = 20,
+            acquire = { otherWorker },
+            generatorFactory = { factoryCalls.incrementAndGet(); CountingGenerator() },
+        )
+
+        try {
+            generator.nextIds(3)
+            first.valid = false
+            eventually { generator.currentLease === otherWorker }
+
+            assertEquals(1, factoryCalls.get())
+            assertEquals(0L, generator.nextId(), "a new identity gets its own fresh generator")
+        } finally {
+            generator.close()
+            scheduler.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `the same worker id in another datacenter is a different identity`() {
+        val scheduler = Executors.newSingleThreadScheduledExecutor()
+        val first = TestLease(workerId = 3, datacenterId = 1)
+        val otherDatacenter = TestLease(workerId = 3, datacenterId = 2)
+        val factoryCalls = AtomicInteger()
+        val generator = RecoveringLeasedIdGenerator<Long>(
+            initialLease = first,
+            initialGenerator = CountingGenerator(),
+            scheduler = scheduler,
+            recoveryRetryDelayMillis = 20,
+            acquire = { otherDatacenter },
+            generatorFactory = { factoryCalls.incrementAndGet(); CountingGenerator() },
+        )
+
+        try {
+            generator.nextIds(3)
+            first.valid = false
+            eventually { generator.currentLease === otherDatacenter }
+
+            assertEquals(1, factoryCalls.get())
+            assertEquals(0L, generator.nextId())
+        } finally {
+            generator.close()
+            scheduler.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `recovering the same identity never re-emits ids from a borrowed time window`() {
+        // Frozen clock + 3 sequence bits (8 ids per ms): every 8 ids the generator borrows the
+        // next millisecond, so after 32 ids it runs 3 ms ahead of the wall clock (within the
+        // default 10 ms tolerance). A generator rebuilt at that point would restart at the wall
+        // clock and re-emit those exact ids under the same worker id.
+        val clock = io.github.dornol.idkit.testing.TestClock()
+        fun flakeFor(lease: WorkerIdLease) = io.github.dornol.idkit.flake.FlakeIdGenerator(
+            timestampBits = 50,
+            datacenterIdBits = 5,
+            workerIdBits = 5,
+            datacenterId = lease.datacenterId,
+            workerId = lease.workerId,
+            clock = clock,
+        )
+        val scheduler = Executors.newSingleThreadScheduledExecutor()
+        val first = TestLease(workerId = 5)
+        val sameIdentity = TestLease(workerId = 5)
+        val generator = RecoveringLeasedIdGenerator(
+            initialLease = first,
+            initialGenerator = flakeFor(first),
+            scheduler = scheduler,
+            recoveryRetryDelayMillis = 20,
+            acquire = { sameIdentity },
+            generatorFactory = ::flakeFor,
+        )
+
+        try {
+            val before = generator.nextIds(32)
+            first.valid = false
+            eventually { generator.currentLease === sameIdentity }
+            val after = generator.nextIds(32)
+
+            val all = before + after
+            assertEquals(all.size, all.toSet().size, "ids must be unique across recovery")
+            for (i in 1 until all.size) {
+                assertTrue(all[i] > all[i - 1], "ids must strictly increase across recovery at i=$i")
+            }
+        } finally {
+            generator.close()
+            scheduler.shutdownNow()
+        }
+    }
+
     private fun generatorFor(lease: WorkerIdLease): IdGenerator<Int> = object : IdGenerator<Int> {
         override fun nextId(): Int = lease.workerId
     }
@@ -154,10 +387,18 @@ class RecoveringLeasedIdGeneratorTest {
         assertTrue(condition(), "condition was not met before timeout")
     }
 
-    private class TestLease(override val workerId: Int) : WorkerIdLease {
-        override val datacenterId: Int = 0
+    private class TestLease(
+        override val workerId: Int,
+        private val throwOnClose: Boolean = false,
+        override val datacenterId: Int = 0,
+    ) : WorkerIdLease {
         @Volatile var valid: Boolean = true
+        val closeCalls = AtomicInteger()
         override val isValid: Boolean get() = valid
-        override fun close() { valid = false }
+        override fun close() {
+            closeCalls.incrementAndGet()
+            valid = false
+            if (throwOnClose) error("simulated release failure")
+        }
     }
 }

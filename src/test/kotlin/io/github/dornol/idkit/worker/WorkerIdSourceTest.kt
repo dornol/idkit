@@ -116,11 +116,12 @@ class WorkerIdSourceTest {
     }
 
     @Test
-    fun `parseOrdinal masks to bits width`() {
-        // 17 & 0x7 = 1 (3-bit window)
-        assertEquals(1, WorkerIdSource.parseOrdinal("pod-17", bits = 3))
-        // 8 & 0x7 = 0 — boundary case where masking discards a whole digit.
-        assertEquals(0, WorkerIdSource.parseOrdinal("pod-8", bits = 3))
+    fun `parseOrdinal rejects ordinals that do not fit instead of masking them into a collision`() {
+        // Masking would have mapped pod-8 onto pod-0 and pod-17 onto pod-1 under 3 bits.
+        assertThrows<IllegalArgumentException> { WorkerIdSource.parseOrdinal("pod-8", bits = 3) }
+        assertThrows<IllegalArgumentException> { WorkerIdSource.parseOrdinal("pod-17", bits = 3) }
+        // The largest ordinal that fits is returned unchanged.
+        assertEquals(7, WorkerIdSource.parseOrdinal("pod-7", bits = 3))
     }
 
     @Test

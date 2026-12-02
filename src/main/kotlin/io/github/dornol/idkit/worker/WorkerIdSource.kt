@@ -31,14 +31,27 @@ object WorkerIdSource {
 
     /**
      * Parses the trailing ordinal of a Kubernetes StatefulSet pod hostname
-     * (e.g. `"api-server-3"` → `3`) and masks it to [bits]. Returns `null` if [hostname]
-     * does not end with `-<digits>`, letting the caller fall back to another strategy.
+     * (e.g. `"api-server-3"` → `3`). Returns `null` if [hostname] does not end with
+     * `-<digits>`, letting the caller fall back to another strategy.
+     *
+     * Ordinals are unique per StatefulSet, so they are returned unchanged rather than masked:
+     * masking would silently map e.g. pod 32 onto pod 0 under `bits = 5` and make two pods
+     * emit ids with the same worker id. Note the default `bits = 10`; pass `bits = 5` when
+     * feeding a [io.github.dornol.idkit.flake.SnowflakeIdGenerator].
+     *
+     * @throws IllegalArgumentException if the ordinal does not fit in [bits] (scale the
+     *   StatefulSet down or widen the worker-id field).
      */
     fun parseOrdinal(hostname: String, bits: Int = 10): Int? {
         require(bits in 1..31) { "bits must be between 1 and 31, was $bits" }
         val match = ORDINAL_SUFFIX.find(hostname) ?: return null
         val ordinal = match.groupValues[1].toIntOrNull() ?: return null
-        return ordinal and ((1 shl bits) - 1)
+        val max = (1 shl bits) - 1
+        require(ordinal <= max) {
+            "StatefulSet ordinal $ordinal of '$hostname' does not fit in $bits bits (max $max); " +
+                    "masking it would collide with another pod's worker id"
+        }
+        return ordinal
     }
 
     /**

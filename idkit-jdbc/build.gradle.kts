@@ -12,6 +12,7 @@ repositories { mavenCentral() }
 
 dependencies {
     api(project(":"))
+    implementation(libs.slf4jApi)
     compileOnly(libs.micrometerCore)
     testImplementation(platform(libs.junitBom))
     testImplementation(libs.junitJupiter)

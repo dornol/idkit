@@ -159,7 +159,6 @@ idkit:
   # heartbeat-interval: 5s
   # Optional random delay before startup acquisition, useful for large fleets.
   startup-jitter: 0s
-  heartbeat-failure-threshold: 1
   acquisition-attempts: 3
   acquisition-retry-delay: 1s
   recovery:
@@ -211,11 +210,11 @@ column and expected worker rows without executing DDL. For migration tooling, ca
 `JdbcWorkerIdLeaseStore.migrationSql(workerCount, datacenterId)` to obtain dialect-specific
 statements for review and application by Flyway, Liquibase, or an equivalent process.
 
-`heartbeat-failure-threshold` controls how many consecutive renewal failures are tolerated before
-the lease is invalidated. It accepts `1` or `2`; the default `1` fails closed immediately. This
-limit keeps the built-in heartbeat schedule from allowing the lease TTL to expire first.
-`heartbeat-interval` can override the default `lease-ttl / 3`. It must be short enough that
-`heartbeat-interval * heartbeat-failure-threshold < lease-ttl`; otherwise startup is rejected.
+A heartbeat that proves the lease now belongs to someone else invalidates it immediately.
+Transient backend errors are tolerated until the last confirmed local deadline, so the number of
+renewal attempts that fit within the TTL is what determines resilience: `heartbeat-interval`
+overrides the default `lease-ttl / 3` and must be shorter than `lease-ttl`, otherwise startup is
+rejected. Shorten it to tolerate more consecutive transient failures.
 By default both backends renew at roughly one-third of the configured TTL; a successful renewal
 resets the backend lease to the full TTL. If the scheduler is paused or the backend is unreachable until the
 known local deadline, the lease is invalidated locally and ID generation stops.
@@ -485,7 +484,7 @@ try {
 
 If a heartbeat fails because the backend connection is temporarily unavailable, the last
 confirmed local TTL remains usable; ID generation stops when that deadline expires. A definitive
-ownership-loss response still follows the configured failure threshold. Once the lease is
+ownership-loss response invalidates the lease immediately. Once the lease is
 invalidated, `LeasedIdGenerator` refuses subsequent ID requests. Applications should treat that
 exception as a process health failure and obtain a new lease after recovery.
 
@@ -634,7 +633,7 @@ val gen = SnowflakeIdGenerator(
 
 Available strategies:
 - `hash(value, bits)` / `fromHostname(bits)` — stable `String.hashCode` of any identifier
-- `parseOrdinal(hostname, bits)` / `fromPodOrdinal(bits)` — Kubernetes StatefulSet ordinal
+- `parseOrdinal(hostname, bits)` / `fromPodOrdinal(bits)` — Kubernetes StatefulSet ordinal (throws if the ordinal does not fit in `bits` instead of masking it into a collision)
 - `fromEnv(name, env)` — explicit environment variable
 - `fromNetworkInterface(bits)` — derived from the first non-loopback MAC address
 

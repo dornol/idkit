@@ -15,6 +15,7 @@ repositories {
 dependencies {
     api(project(":"))
     api(libs.lettuce)
+    implementation(libs.slf4jApi)
     compileOnly(libs.micrometerCore)
     testImplementation(platform(libs.junitBom))
     testImplementation(libs.junitJupiter)

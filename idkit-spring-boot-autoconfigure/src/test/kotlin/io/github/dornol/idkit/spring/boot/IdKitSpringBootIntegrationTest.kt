@@ -20,6 +20,7 @@ import org.springframework.boot.autoconfigure.AutoConfigurations
 import org.springframework.boot.test.context.runner.ApplicationContextRunner
 import org.testcontainers.DockerClientFactory
 import org.testcontainers.containers.GenericContainer
+import org.testcontainers.containers.wait.strategy.Wait
 import org.testcontainers.utility.DockerImageName
 import javax.sql.DataSource
 import java.util.function.Supplier
@@ -45,6 +46,9 @@ class IdKitSpringBootIntegrationTest {
             .withEnv("POSTGRES_USER", "idkit")
             .withEnv("POSTGRES_PASSWORD", "idkit")
             .withExposedPorts(5432)
+            // The image starts a temporary server for initdb first, so the readiness line is
+            // logged twice; only the second one means the real server accepts connections.
+            .waitingFor(Wait.forLogMessage(".*database system is ready to accept connections.*", 2))
         postgres.start()
 
         postgresDataSource = PGSimpleDataSource().apply {
@@ -57,6 +61,8 @@ class IdKitSpringBootIntegrationTest {
 
         redis = GenericContainer(DockerImageName.parse("redis:7-alpine"))
             .withExposedPorts(6379)
+            // An open mapped port is not proof that Redis answers yet; wait for the server itself.
+            .waitingFor(Wait.forLogMessage(".*Ready to accept connections.*", 1))
         redis.start()
     }
 
@@ -95,7 +101,7 @@ class IdKitSpringBootIntegrationTest {
                 assertNotNull(context.getBean(JdbcWorkerIdLeaseStore::class.java))
                 assertTrue(context.getBeansOfType(RedisWorkerIdLeaseStore::class.java).isEmpty())
                 assertNotNull(context.getBean(HealthIndicator::class.java))
-                assertTrue(registry.meters.any { it.id.name.endsWith("acquired") })
+                assertTrue(registry.meters.any { it.id.name == "idkit.lease.jdbc.lease.acquired" }, registry.meters.map { it.id.name }.toString())
 
                 val lease = context.getBean(io.github.dornol.idkit.worker.WorkerIdLease::class.java)
                 assertTrue(lease.isValid)
@@ -132,7 +138,7 @@ class IdKitSpringBootIntegrationTest {
                 assertTrue(context.getBean(IdGenerator::class.java).nextId() is Long)
                 assertNotNull(context.getBean(RedisWorkerIdLeaseStore::class.java))
                 assertTrue(context.getBeansOfType(JdbcWorkerIdLeaseStore::class.java).isEmpty())
-                assertTrue(registry.meters.any { it.id.name.endsWith("acquired") })
+                assertTrue(registry.meters.any { it.id.name == "idkit.lease.redis.lease.acquired" }, registry.meters.map { it.id.name }.toString())
                 assertNotNull(context.getBean(HealthIndicator::class.java))
                 assertEquals(2, context.getBean(io.github.dornol.idkit.worker.WorkerIdLease::class.java).workerId)
             }

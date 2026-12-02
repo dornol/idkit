@@ -1,11 +1,21 @@
 package io.github.dornol.idkit.redis
 
-import io.github.dornol.idkit.worker.FencedOperationExecutor
 import io.github.dornol.idkit.worker.FencedOperationResult
 import io.lettuce.core.ScriptOutputType
 import io.lettuce.core.api.sync.RedisCommands
 
-/** Executes a Redis Lua side effect only when its fencing token is newer, atomically. */
+/**
+ * Executes a Redis Lua side effect only when its fencing token is newer, atomically.
+ *
+ * ### Writing `operationScript`
+ *  - `KEYS[1]` and `ARGV[1]` are reserved for the fencing key and token. Your
+ *    [execute] `operationKeys` are therefore available as `KEYS[2]`, `KEYS[3]`, … and your
+ *    `operationArgs` as `ARGV[2]`, `ARGV[3]`, ….
+ *  - The script body runs inside a Lua function, so a `return` statement only ends your
+ *    operation; the fencing token is still advanced afterwards. The returned value is ignored.
+ *  - If the script raises an error, the token is not advanced. Note that Redis does not roll
+ *    back writes the script already performed before the error.
+ */
 class RedisFencedScriptExecutor(
     private val commands: RedisCommands<String, String>,
     private val keyPrefix: String = "idkit:fencing",
@@ -20,9 +30,12 @@ class RedisFencedScriptExecutor(
         require(resource.isNotBlank()) { "resource must not be blank" }
         require(fencingToken > 0) { "fencingToken must be > 0" }
         require(operationScript.isNotBlank()) { "operationScript must not be blank" }
+        // Newlines around the body keep a trailing `--` comment in the user script from
+        // swallowing the wrapper's `end`.
         val script = "local current = redis.call('get', KEYS[1]); " +
                 "if current and tonumber(ARGV[1]) <= tonumber(current) then return 0 end; " +
-                operationScript + "; redis.call('set', KEYS[1], ARGV[1]); return 1"
+                "local function idkit_operation()\n" + operationScript + "\nend; " +
+                "idkit_operation(); redis.call('set', KEYS[1], ARGV[1]); return 1"
         val result = commands.eval<Long>(
             script,
             ScriptOutputType.INTEGER,

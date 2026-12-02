@@ -17,12 +17,13 @@ package io.github.dornol.idkit
  * ### Exception propagation
  *
  * Listener methods must not throw under normal operation. If a listener does throw:
- *  - **Flake/Snowflake on regression**: the exception replaces the
- *    [io.github.dornol.idkit.flake.ClockMovedBackwardsException] the generator was about to
- *    raise. Generator state is not yet mutated at this point, so the next `nextId()` call
- *    re-evaluates the regression check normally.
- *  - **Flake/Snowflake on sequence overflow**: fires before `waitForNextSlice`; state is not
- *    yet mutated, so the exception propagates and the generator is unaffected.
+ *  - **Flake/Snowflake on regression**: whether the regression is being absorbed or is about
+ *    to raise [io.github.dornol.idkit.flake.ClockMovedBackwardsException], generator state is
+ *    not yet mutated, so the listener's exception propagates (replacing any pending
+ *    `ClockMovedBackwardsException`) and the next `nextId()` call re-evaluates normally.
+ *  - **Flake/Snowflake on sequence overflow**: fires before the generator advances to the next
+ *    slice (borrow or wait); state is not yet mutated, so the exception propagates and the
+ *    generator is unaffected.
  *  - **ULID on regression**: fires before the randomness increment; state not mutated.
  *  - **UUID v7 on regression / counter borrow**: the CAS has already committed when the
  *    listener fires, so a thrown listener leaves the generator's state advanced — the caller
@@ -57,8 +58,9 @@ interface IdGeneratorListener {
     /**
      * The wall clock was observed to regress relative to a previously emitted id.
      *
-     *  - **Flake/Snowflake**: fired immediately before [io.github.dornol.idkit.flake.ClockMovedBackwardsException]
-     *    is thrown.
+     *  - **Flake/Snowflake**: fired both when a regression within `clockRegressionTolerance` is
+     *    absorbed and immediately before [io.github.dornol.idkit.flake.ClockMovedBackwardsException]
+     *    is thrown for one beyond it.
      *  - **ULID / UUID v7**: fired when the previously observed timestamp is re-used because
      *    the current wall-clock reading is *strictly smaller* (same-ms re-entry is not a
      *    regression and is not reported).

@@ -1,6 +1,7 @@
 package io.github.dornol.idkit.worker
 
 import io.github.dornol.idkit.IdGenerator
+import org.slf4j.LoggerFactory
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
@@ -14,6 +15,12 @@ import java.util.function.Supplier
 /**
  * Reacquires a worker lease after it expires and atomically swaps to a generator built for the
  * new worker identity. Calls fail closed while no valid lease is available.
+ *
+ * When the reacquired lease carries the **same** `(workerId, datacenterId)` as the lost one, the
+ * existing generator instance is kept and [generatorFactory] is not called. A fresh generator
+ * would forget the last timestamp it emitted: if the old one was running ahead of the wall clock
+ * (a borrowed slice, or an absorbed clock regression), the new one could re-emit ids from that
+ * window under the same worker id. Reusing the instance preserves monotonicity across recovery.
  */
 class RecoveringLeasedIdGenerator<T>(
     initialLease: WorkerIdLease,
@@ -50,9 +57,10 @@ class RecoveringLeasedIdGenerator<T>(
         )
     }
 
+    private val log = LoggerFactory.getLogger(RecoveringLeasedIdGenerator::class.java)
     private val closed = AtomicBoolean(false)
     private val recovering = AtomicBoolean(false)
-    private val state = AtomicReference(State(LeasedIdGenerator(initialGenerator, initialLease)))
+    private val state = AtomicReference(State(initialGenerator, LeasedIdGenerator(initialGenerator, initialLease)))
     private val lastFailure = AtomicReference<Throwable?>(null)
     private val attempts = AtomicLong()
     private val failures = AtomicLong()
@@ -103,38 +111,68 @@ class RecoveringLeasedIdGenerator<T>(
         if (closed.get()) return true
         val current = state.get()
         if (current.generator.lease.isValid || !recovering.compareAndSet(false, true)) return true
-        attempts.incrementAndGet()
-        metrics.recoveryAttempted()
-        metrics.recoveryActive(true)
+        // Everything after the CAS sits inside try/finally so `recovering` is always reset —
+        // otherwise a throwing metrics sink would disable recovery for the rest of the process.
         try {
+            attempts.incrementAndGet()
+            safeMetric { metrics.recoveryAttempted() }
+            safeMetric { metrics.recoveryActive(true) }
+
             val newLease = acquire()
-            try {
-                val replacement = State(LeasedIdGenerator(generatorFactory(newLease), newLease))
-                synchronized(lifecycleLock) {
-                    if (closed.get()) {
-                        replacement.generator.lease.close()
-                        return true
-                    }
-                    val previous = state.getAndSet(replacement)
-                    previous.generator.lease.close()
-                    lastFailure.set(null)
-                    metrics.recoverySucceeded()
-                    consecutiveRecoveryFailures.set(0)
+            val replacement = try {
+                // Only this thread swaps `state` (guarded by `recovering`), so `current` is still
+                // the state being replaced.
+                val delegate = if (sameIdentity(current.generator.lease, newLease)) {
+                    current.delegate
+                } else {
+                    generatorFactory(newLease)
                 }
+                State(delegate, LeasedIdGenerator(delegate, newLease))
             } catch (failure: Exception) {
-                newLease.close()
+                closeQuietly(newLease, failure)
                 throw failure
             }
+
+            val previous = synchronized(lifecycleLock) {
+                if (closed.get()) {
+                    closeQuietly(newLease, null)
+                    return true
+                }
+                lastFailure.set(null)
+                consecutiveRecoveryFailures.set(0)
+                state.getAndSet(replacement)
+            }
+            // The swap is committed. Releasing the old (already invalid) lease is best-effort
+            // and must never touch the freshly installed one, even if the backend call fails.
+            closeQuietly(previous.generator.lease, null)
+            safeMetric { metrics.recoverySucceeded() }
         } catch (failure: Exception) {
             failures.incrementAndGet()
-            metrics.recoveryFailed()
             lastFailure.set(failure)
             consecutiveRecoveryFailures.incrementAndGet()
+            safeMetric { metrics.recoveryFailed() }
         } finally {
             recovering.set(false)
-            metrics.recoveryActive(false)
+            safeMetric { metrics.recoveryActive(false) }
         }
         return consecutiveRecoveryFailures.get() == 0L
+    }
+
+    private inline fun safeMetric(block: () -> Unit) {
+        try {
+            block()
+        } catch (failure: Exception) {
+            log.warn("Lease recovery metrics callback failed; ignoring", failure)
+        }
+    }
+
+    private fun closeQuietly(lease: WorkerIdLease, primary: Exception?) {
+        try {
+            lease.close()
+        } catch (failure: Exception) {
+            if (primary != null) primary.addSuppressed(failure)
+            else log.warn("Failed to release worker lease (workerId={})", lease.workerId, failure)
+        }
     }
 
     override fun close() {
@@ -149,16 +187,18 @@ class RecoveringLeasedIdGenerator<T>(
         if (closed.get()) return@synchronized NoopScheduledFuture
         recoveryScheduler.schedule(
             {
-                val recovered = recoverIfNeeded()
-                if (!closed.get()) {
-                    val nextDelay = if (recovered) {
-                        recoveryRetryDelayMillis
-                    } else {
-                        backoffDelayMillis()
-                    }
-                    synchronized(lifecycleLock) {
-                        if (!closed.get()) {
-                            recovery = scheduleRecovery(nextDelay)
+                // The chain re-arms itself from `finally`: an unexpected throwable escaping one
+                // tick must not silently end recovery for the lifetime of the generator.
+                var recovered = false
+                try {
+                    recovered = recoverIfNeeded()
+                } finally {
+                    if (!closed.get()) {
+                        val nextDelay = if (recovered) recoveryRetryDelayMillis else backoffDelayMillis()
+                        synchronized(lifecycleLock) {
+                            if (!closed.get()) {
+                                recovery = scheduleRecovery(nextDelay)
+                            }
                         }
                     }
                 }
@@ -192,5 +232,9 @@ class RecoveringLeasedIdGenerator<T>(
         override fun get(timeout: Long, unit: TimeUnit): Any? = null
     }
 
-    private data class State<T>(val generator: LeasedIdGenerator<T>)
+    private fun sameIdentity(previous: WorkerIdLease, next: WorkerIdLease): Boolean =
+        previous.workerId == next.workerId && previous.datacenterId == next.datacenterId
+
+    /** [delegate] is the unguarded generator, kept so it can be reused for the same identity. */
+    private class State<T>(val delegate: IdGenerator<T>, val generator: LeasedIdGenerator<T>)
 }

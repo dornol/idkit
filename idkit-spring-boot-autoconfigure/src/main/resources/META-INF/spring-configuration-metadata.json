@@ -29,7 +29,7 @@
     { "name": "idkit.datacenter-id", "type": "java.lang.Integer", "defaultValue": 0, "description": "Datacenter ID embedded in generated IDs." },
     { "name": "idkit.owner", "type": "java.lang.String", "description": "Unique owner name for the worker lease." },
     { "name": "idkit.lease-ttl", "type": "java.time.Duration", "defaultValue": "30s", "description": "Worker lease TTL." },
-    { "name": "idkit.heartbeat-failure-threshold", "type": "java.lang.Integer", "defaultValue": 1, "description": "Consecutive heartbeat failures before invalidating the lease." },
+    { "name": "idkit.heartbeat-failure-threshold", "type": "java.lang.Integer", "description": "Removed. A definitive ownership loss now invalidates the lease immediately; transient backend errors are tolerated until the local lease deadline.", "deprecation": { "level": "error", "reason": "No longer has any effect. To tolerate more transient renewal failures, shorten idkit.heartbeat-interval so more renewals fit within idkit.lease-ttl.", "replacement": "idkit.heartbeat-interval" } },
     { "name": "idkit.heartbeat-interval", "type": "java.time.Duration", "description": "Optional heartbeat interval; defaults to one-third of the lease TTL." },
     { "name": "idkit.startup-jitter", "type": "java.time.Duration", "defaultValue": "0s", "description": "Random delay before startup lease acquisition." },
     { "name": "idkit.backend-operation-timeout", "type": "java.time.Duration", "defaultValue": "5s", "description": "Timeout for backend lease operations." },
