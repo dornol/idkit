@@ -122,9 +122,7 @@ tasks.register("verifyPublicationModules") {
 kotlin {
     jvmToolchain(11)
     @OptIn(org.jetbrains.kotlin.gradle.dsl.abi.ExperimentalAbiValidation::class)
-    abiValidation {
-        enabled.set(true)
-    }
+    abiValidation()
 }
 
 java {
