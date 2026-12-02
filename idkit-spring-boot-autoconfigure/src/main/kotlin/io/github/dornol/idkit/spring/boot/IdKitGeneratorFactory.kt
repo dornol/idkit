@@ -8,6 +8,10 @@ import io.github.dornol.idkit.worker.WorkerIdLease
 internal object IdKitGeneratorFactory {
     fun validate(properties: IdKitProperties) {
         val generator = properties.generator
+        require(generator.type == IdKitProperties.Type.SNOWFLAKE || generator.type == IdKitProperties.Type.FLAKE) {
+            "idkit.generator.type=${generator.type} does not use a worker lease; " +
+                    "remove idkit.backend or use SNOWFLAKE/FLAKE"
+        }
         val workerBits = if (generator.type == IdKitProperties.Type.SNOWFLAKE) 5 else generator.workerIdBits
         val datacenterBits = if (generator.type == IdKitProperties.Type.SNOWFLAKE) 5 else generator.datacenterIdBits
         if (generator.type == IdKitProperties.Type.FLAKE) {

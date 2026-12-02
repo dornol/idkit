@@ -72,7 +72,6 @@ class RedisIdKitAutoConfiguration {
         commands = connection.sync(),
         scheduler = idKitScheduler,
         keyPrefix = properties.redis.keyPrefixForNamespace(properties.leaseNamespace),
-        heartbeatFailureThreshold = properties.heartbeatFailureThreshold,
         heartbeatIntervalMillis = properties.heartbeatInterval?.toMillis(),
         failureListener = RedisLeaseFailureListener { workerId, datacenterId, cause ->
             log.error("idkit Redis worker lease lost: workerId={}, datacenterId={}", workerId, datacenterId, cause)

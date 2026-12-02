@@ -15,6 +15,7 @@ repositories {
 dependencies {
     api(project(":"))
     api(libs.lettuce)
+    implementation(libs.slf4jApi)
     compileOnly(libs.micrometerCore)
     testImplementation(platform(libs.junitBom))
     testImplementation(libs.junitJupiter)
@@ -25,6 +26,8 @@ dependencies {
 
 kotlin {
     jvmToolchain(11)
+    @OptIn(org.jetbrains.kotlin.gradle.dsl.abi.ExperimentalAbiValidation::class)
+    abiValidation()
 }
 
 java {

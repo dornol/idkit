@@ -95,6 +95,15 @@ class IdKitAutoConfigurationTest {
     }
 
     @Test
+    fun `rejects lease-less generator types before backend acquisition`() {
+        listOf(IdKitProperties.Type.UUID_V7, IdKitProperties.Type.ULID, IdKitProperties.Type.NANOID).forEach { type ->
+            val properties = IdKitProperties().apply { generator.type = type }
+            val ex = assertThrows<IllegalArgumentException> { IdKitGeneratorFactory.validate(properties) }
+            assertTrue(ex.message!!.contains("does not use a worker lease"), ex.message)
+        }
+    }
+
+    @Test
     fun `fixed worker id is optional`() {
         val properties = IdKitProperties().apply {
             workerCount = 4

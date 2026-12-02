@@ -159,7 +159,6 @@ idkit:
   # heartbeat-interval: 5s
   # Optional random delay before startup acquisition, useful for large fleets.
   startup-jitter: 0s
-  heartbeat-failure-threshold: 1
   acquisition-attempts: 3
   acquisition-retry-delay: 1s
   recovery:
@@ -211,11 +210,11 @@ column and expected worker rows without executing DDL. For migration tooling, ca
 `JdbcWorkerIdLeaseStore.migrationSql(workerCount, datacenterId)` to obtain dialect-specific
 statements for review and application by Flyway, Liquibase, or an equivalent process.
 
-`heartbeat-failure-threshold` controls how many consecutive renewal failures are tolerated before
-the lease is invalidated. It accepts `1` or `2`; the default `1` fails closed immediately. This
-limit keeps the built-in heartbeat schedule from allowing the lease TTL to expire first.
-`heartbeat-interval` can override the default `lease-ttl / 3`. It must be short enough that
-`heartbeat-interval * heartbeat-failure-threshold < lease-ttl`; otherwise startup is rejected.
+A heartbeat that proves the lease now belongs to someone else invalidates it immediately.
+Transient backend errors are tolerated until the last confirmed local deadline, so the number of
+renewal attempts that fit within the TTL is what determines resilience: `heartbeat-interval`
+overrides the default `lease-ttl / 3` and must be shorter than `lease-ttl`, otherwise startup is
+rejected. Shorten it to tolerate more consecutive transient failures.
 By default both backends renew at roughly one-third of the configured TTL; a successful renewal
 resets the backend lease to the full TTL. If the scheduler is paused or the backend is unreachable until the
 known local deadline, the lease is invalidated locally and ID generation stops.
@@ -263,9 +262,10 @@ Build and test locally:
 The published library targets Java 11. Building with JDK 17 or newer is recommended;
 Kotlin 2.4.10 also supports running the build on JDK 25.
 
-Public API compatibility is checked automatically during `check` via Kotlin ABI validation.
-When an intentional public API change is made, review it and update the reference dump with
-`./gradlew updateKotlinAbi`.
+Public API compatibility is checked automatically during `check` via Kotlin ABI validation for
+the core, `idkit-jdbc`, `idkit-redis`, and `idkit-spring-boot-autoconfigure` modules (reference
+dumps live in each module's `api/` directory). When an intentional public API change is made,
+review it and update the reference dumps with `./gradlew updateKotlinAbi`.
 
 ## Usage
 
@@ -485,7 +485,7 @@ try {
 
 If a heartbeat fails because the backend connection is temporarily unavailable, the last
 confirmed local TTL remains usable; ID generation stops when that deadline expires. A definitive
-ownership-loss response still follows the configured failure threshold. Once the lease is
+ownership-loss response invalidates the lease immediately. Once the lease is
 invalidated, `LeasedIdGenerator` refuses subsequent ID requests. Applications should treat that
 exception as a process health failure and obtain a new lease after recovery.
 
@@ -623,7 +623,7 @@ import io.github.dornol.idkit.worker.WorkerIdSource
 import io.github.dornol.idkit.flake.SnowflakeIdGenerator
 
 // Kubernetes StatefulSet: hostname like "api-server-3" → ordinal 3
-val workerId = WorkerIdSource.fromPodOrdinal(bits = 5)
+val workerId = WorkerIdSource.fromPodOrdinal() // 5 bits by default, matching Snowflake
     ?: WorkerIdSource.fromEnv("WORKER_ID")
 
 val gen = SnowflakeIdGenerator(
@@ -634,9 +634,22 @@ val gen = SnowflakeIdGenerator(
 
 Available strategies:
 - `hash(value, bits)` / `fromHostname(bits)` — stable `String.hashCode` of any identifier
-- `parseOrdinal(hostname, bits)` / `fromPodOrdinal(bits)` — Kubernetes StatefulSet ordinal
+- `parseOrdinal(hostname, bits)` / `fromPodOrdinal(bits)` — Kubernetes StatefulSet ordinal (throws if the ordinal does not fit in `bits` instead of masking it into a collision)
 - `fromEnv(name, env)` — explicit environment variable
 - `fromNetworkInterface(bits)` — derived from the first non-loopback MAC address
+
+`bits` defaults to `WorkerIdSource.DEFAULT_BITS` (5), the Snowflake worker-id width, so default
+results fit `SnowflakeIdGenerator` directly. Pass your layout's `workerIdBits` for custom Flake
+generators.
+
+`fromPodOrdinal()` returns `null` outside Kubernetes, so the fallback chain above also works on
+hosts whose names merely end in digits (for example EC2's `ip-10-0-1-245`). Inside Kubernetes an
+ordinal that does not fit in `bits` throws rather than colliding with another pod.
+
+Hash-based strategies (`hash`, `fromHostname`, `fromNetworkInterface`) are **not unique**: with the
+default 32 values, two hosts share a worker id with more than 50% probability at around 7 hosts.
+Use them only for very small fleets; otherwise prefer a distributed lease, `fromPodOrdinal`, or an
+explicitly assigned `fromEnv` value.
 
 The pure functions (`hash`, `parseOrdinal`, `fromEnv(..., env = ...)`) take their source as an argument, so deterministic tests can exercise the exact same logic without touching the JVM's environment.
 

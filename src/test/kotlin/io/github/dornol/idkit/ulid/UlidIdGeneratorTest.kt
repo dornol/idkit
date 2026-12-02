@@ -199,4 +199,17 @@ class UlidIdGeneratorTest {
         }
         return hi to lo
     }
+
+    @Test
+    fun `rejects clocks outside the 48-bit ULID timestamp range`() {
+        val clock = TestClock(-1L)
+        val gen = UlidIdGenerator(clock = clock)
+        assertThrows<IllegalStateException> { gen.nextId() }
+
+        clock.set(1L shl 48) // first value that no longer fits in 48 bits
+        assertThrows<IllegalStateException> { gen.nextId() }
+
+        clock.set((1L shl 48) - 1) // max representable timestamp is still accepted
+        assertEquals("7ZZZZZZZZZ", gen.nextId().substring(0, 10))
+    }
 }

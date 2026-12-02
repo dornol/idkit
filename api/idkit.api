@@ -201,6 +201,7 @@ public class io/github/dornol/idkit/ulid/UlidIdGenerator : io/github/dornol/idki
 
 public final class io/github/dornol/idkit/ulid/UlidParser {
 	public static final field INSTANCE Lio/github/dornol/idkit/ulid/UlidParser;
+	public final fun canonicalize (Ljava/lang/String;)Ljava/lang/String;
 	public final fun fromBytes ([B)Ljava/lang/String;
 	public final fun isValid (Ljava/lang/String;)Z
 	public final fun timestampOf (Ljava/lang/String;)Ljava/time/Instant;
@@ -359,6 +360,7 @@ public final class io/github/dornol/idkit/worker/RecoveringLeasedIdGenerator : i
 	public fun close ()V
 	public static final fun create (Lio/github/dornol/idkit/worker/WorkerIdLease;Lio/github/dornol/idkit/IdGenerator;Ljava/util/concurrent/ScheduledExecutorService;JLjava/util/function/Supplier;Ljava/util/function/Function;)Lio/github/dornol/idkit/worker/RecoveringLeasedIdGenerator;
 	public static final fun create (Lio/github/dornol/idkit/worker/WorkerIdLease;Lio/github/dornol/idkit/IdGenerator;Ljava/util/concurrent/ScheduledExecutorService;JLjava/util/function/Supplier;Ljava/util/function/Function;Lio/github/dornol/idkit/worker/LeaseRecoveryMetrics;)Lio/github/dornol/idkit/worker/RecoveringLeasedIdGenerator;
+	public static final fun create (Lio/github/dornol/idkit/worker/WorkerIdLease;Lio/github/dornol/idkit/IdGenerator;Ljava/util/concurrent/ScheduledExecutorService;Ljava/util/concurrent/ScheduledExecutorService;JJJLjava/util/function/Supplier;Ljava/util/function/Function;Lio/github/dornol/idkit/worker/LeaseRecoveryMetrics;)Lio/github/dornol/idkit/worker/RecoveringLeasedIdGenerator;
 	public fun getCurrentLease ()Lio/github/dornol/idkit/worker/WorkerIdLease;
 	public fun getLastRecoveryFailure ()Ljava/lang/Throwable;
 	public fun getRecoveryAttempts ()J
@@ -371,6 +373,7 @@ public final class io/github/dornol/idkit/worker/RecoveringLeasedIdGenerator : i
 public final class io/github/dornol/idkit/worker/RecoveringLeasedIdGenerator$Companion {
 	public final fun create (Lio/github/dornol/idkit/worker/WorkerIdLease;Lio/github/dornol/idkit/IdGenerator;Ljava/util/concurrent/ScheduledExecutorService;JLjava/util/function/Supplier;Ljava/util/function/Function;)Lio/github/dornol/idkit/worker/RecoveringLeasedIdGenerator;
 	public final fun create (Lio/github/dornol/idkit/worker/WorkerIdLease;Lio/github/dornol/idkit/IdGenerator;Ljava/util/concurrent/ScheduledExecutorService;JLjava/util/function/Supplier;Ljava/util/function/Function;Lio/github/dornol/idkit/worker/LeaseRecoveryMetrics;)Lio/github/dornol/idkit/worker/RecoveringLeasedIdGenerator;
+	public final fun create (Lio/github/dornol/idkit/worker/WorkerIdLease;Lio/github/dornol/idkit/IdGenerator;Ljava/util/concurrent/ScheduledExecutorService;Ljava/util/concurrent/ScheduledExecutorService;JJJLjava/util/function/Supplier;Ljava/util/function/Function;Lio/github/dornol/idkit/worker/LeaseRecoveryMetrics;)Lio/github/dornol/idkit/worker/RecoveringLeasedIdGenerator;
 	public static synthetic fun create$default (Lio/github/dornol/idkit/worker/RecoveringLeasedIdGenerator$Companion;Lio/github/dornol/idkit/worker/WorkerIdLease;Lio/github/dornol/idkit/IdGenerator;Ljava/util/concurrent/ScheduledExecutorService;JLjava/util/function/Supplier;Ljava/util/function/Function;Lio/github/dornol/idkit/worker/LeaseRecoveryMetrics;ILjava/lang/Object;)Lio/github/dornol/idkit/worker/RecoveringLeasedIdGenerator;
 }
 
@@ -412,6 +415,7 @@ public final class io/github/dornol/idkit/worker/WorkerIdLeases {
 }
 
 public final class io/github/dornol/idkit/worker/WorkerIdSource {
+	public static final field DEFAULT_BITS I
 	public static final field INSTANCE Lio/github/dornol/idkit/worker/WorkerIdSource;
 	public final fun fromEnv (Ljava/lang/String;Ljava/util/Map;)I
 	public static synthetic fun fromEnv$default (Lio/github/dornol/idkit/worker/WorkerIdSource;Ljava/lang/String;Ljava/util/Map;ILjava/lang/Object;)I

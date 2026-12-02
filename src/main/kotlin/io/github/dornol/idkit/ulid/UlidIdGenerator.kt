@@ -64,6 +64,11 @@ open class UlidIdGenerator(
     /** Caller must hold this instance's monitor (guaranteed by `@Synchronized` on wrappers). */
     private fun nextIdLocked(): String {
         val now = currentEpochMillis()
+        // The encoder silently keeps only the low 48 bits, so an out-of-range clock would
+        // produce a wrapped, mis-ordered timestamp. Fail explicitly, mirroring UUID v7.
+        check(now in 0L..MAX_TIMESTAMP) {
+            "ULID timestamp must be within 0..$MAX_TIMESTAMP (48 bits), but was $now"
+        }
 
         if (now > lastTimestamp) {
             // New ms slice — roll a fresh 80 bits of randomness.
@@ -122,5 +127,6 @@ open class UlidIdGenerator(
 
     private companion object {
         private const val RANDOM_HI_MASK = 0xFFFFL // 16 bits
+        private const val MAX_TIMESTAMP = 0xFFFF_FFFF_FFFFL // 48 bits
     }
 }

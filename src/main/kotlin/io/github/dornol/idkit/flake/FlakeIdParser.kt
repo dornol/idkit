@@ -45,10 +45,25 @@ class FlakeIdParser(
         workerIdLeftShift = sequenceBits
     }
 
-    /** Returns the [Instant] at which this id was generated. */
+    /**
+     * Returns the [Instant] at which this id was generated.
+     *
+     * @throws IllegalArgumentException if the encoded timestamp cannot be represented in epoch
+     *   milliseconds for this parser's divisor and epoch (e.g. the id came from a different
+     *   layout). Previously this wrapped around silently and returned a bogus instant.
+     */
     fun timestampOf(id: Long): Instant {
         val delta = id ushr timestampLeftShift
-        return Instant.ofEpochMilli(delta * timestampDivisor + epochStartMillis)
+        val millis = try {
+            Math.addExact(Math.multiplyExact(delta, timestampDivisor), epochStartMillis)
+        } catch (ex: ArithmeticException) {
+            throw IllegalArgumentException(
+                "Id $id encodes a timestamp outside the representable range " +
+                        "(delta=$delta, divisor=$timestampDivisor, epochStartMillis=$epochStartMillis)",
+                ex,
+            )
+        }
+        return Instant.ofEpochMilli(millis)
     }
 
     /** Returns the datacenter id embedded in this id. */

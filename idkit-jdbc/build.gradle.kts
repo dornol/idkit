@@ -12,6 +12,7 @@ repositories { mavenCentral() }
 
 dependencies {
     api(project(":"))
+    implementation(libs.slf4jApi)
     compileOnly(libs.micrometerCore)
     testImplementation(platform(libs.junitBom))
     testImplementation(libs.junitJupiter)
@@ -25,7 +26,11 @@ dependencies {
     testImplementation(libs.oracle)
 }
 
-kotlin { jvmToolchain(11) }
+kotlin {
+    jvmToolchain(11)
+    @OptIn(org.jetbrains.kotlin.gradle.dsl.abi.ExperimentalAbiValidation::class)
+    abiValidation()
+}
 java { toolchain { languageVersion.set(JavaLanguageVersion.of(11)) } }
 tasks.test {
     useJUnitPlatform()

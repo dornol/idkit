@@ -6,6 +6,7 @@ import io.lettuce.core.ScriptOutputType
 import io.lettuce.core.api.sync.RedisCommands
 import java.security.SecureRandom
 import java.util.concurrent.ScheduledExecutorService
+import org.slf4j.LoggerFactory
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -29,16 +30,27 @@ class RedisWorkerIdLeaseStore(
     private val random: SecureRandom = SecureRandom(),
     private val failureListener: RedisLeaseFailureListener = RedisLeaseFailureListener { _, _, _ -> },
     private val metrics: RedisLeaseMetrics = NoopRedisLeaseMetrics,
-    private val heartbeatFailureThreshold: Int = 1,
     private val heartbeatIntervalMillis: Long? = null,
 ) : WorkerIdLeaseStore, AutoCloseable {
 
     init {
-        require(heartbeatFailureThreshold in 1..2) {
-            "heartbeatFailureThreshold must be between 1 and 2 so the lease fails before TTL expiry"
-        }
         require(heartbeatIntervalMillis == null || heartbeatIntervalMillis > 0) {
             "heartbeatIntervalMillis must be > 0 when specified"
+        }
+    }
+
+    private val log = LoggerFactory.getLogger(RedisWorkerIdLeaseStore::class.java)
+
+    /**
+     * Metrics are observability only: a throwing sink must never change lease behavior. In
+     * particular it must not escape the heartbeat task, because `scheduleAtFixedRate` silently
+     * cancels a task after its first uncaught exception and the lease would then lapse.
+     */
+    private inline fun recordMetric(block: () -> Unit) {
+        try {
+            block()
+        } catch (failure: Exception) {
+            log.warn("idkit lease metrics callback failed; ignoring", failure)
         }
     }
 
@@ -62,6 +74,10 @@ class RedisWorkerIdLeaseStore(
         val token = "$owner:${java.lang.Long.toUnsignedString(random.nextLong(), 16)}"
         val key = key(datacenterId, workerId)
         val fenceKey = fencingKey(datacenterId, workerId)
+        // Capture the local time *before* the round trip: Redis starts counting the TTL when it
+        // executes the script, so a deadline derived from the response time would overestimate
+        // how long this process still owns the key by the full response latency.
+        val requestedAtMillis = effectiveNowMillis()
         val acquired = commands.eval<Long>(
             ACQUIRE_SCRIPT,
             ScriptOutputType.INTEGER,
@@ -69,7 +85,7 @@ class RedisWorkerIdLeaseStore(
             token,
             ttlMillis.toString(),
         )
-        if (acquired <= 0L) { metrics.acquisitionFailed(); return null }
+        if (acquired <= 0L) { recordMetric { metrics.acquisitionFailed() }; return null }
 
         return try {
             RedisWorkerIdLease(
@@ -79,25 +95,25 @@ class RedisWorkerIdLeaseStore(
                 token,
                 acquired,
                 ttlMillis,
+                requestedAtMillis,
                 heartbeatPeriod(ttlMillis),
             ).also {
                 activeLeases += it
-                metrics.acquired()
-                metrics.activeLeases(activeLeases.size)
+                recordMetric { metrics.acquired() }
+                recordMetric { metrics.activeLeases(activeLeases.size) }
             }
         } catch (failure: RuntimeException) {
             runCatching { releaseAcquiredLease(key, "$acquired|$token") }
                 .onFailure(failure::addSuppressed)
-            metrics.acquisitionFailed()
+            recordMetric { metrics.acquisitionFailed() }
             throw failure
         }
     }
 
     private fun heartbeatPeriod(ttlMillis: Long): Long {
         val period = heartbeatIntervalMillis ?: (ttlMillis / 3).coerceAtLeast(1L)
-        require(runCatching { Math.multiplyExact(period, heartbeatFailureThreshold.toLong()) }
-            .getOrDefault(Long.MAX_VALUE) < ttlMillis) {
-            "heartbeat interval and failure threshold must detect lease loss before TTL expiry"
+        require(period < ttlMillis) {
+            "heartbeat interval ($period ms) must be shorter than the lease TTL ($ttlMillis ms)"
         }
         return period
     }
@@ -189,12 +205,12 @@ class RedisWorkerIdLeaseStore(
         private val token: String,
         override val fencingToken: Long,
         private val ttlMillis: Long,
+        requestedAtMillis: Long,
         heartbeatPeriodMillis: Long,
     ) : WorkerIdLease {
         private val storedToken = "$fencingToken|$token"
         private val valid = AtomicBoolean(true)
-        private val heartbeatFailures = java.util.concurrent.atomic.AtomicInteger()
-        @Volatile private var leaseUntilMillis = effectiveNowMillis() + ttlMillis
+        @Volatile private var leaseUntilMillis = requestedAtMillis + ttlMillis
         private val heartbeat = scheduler.scheduleAtFixedRate(
             { renew() },
             heartbeatPeriodMillis,
@@ -215,6 +231,9 @@ class RedisWorkerIdLeaseStore(
         private fun renew() {
             if (!valid.get()) return
             try {
+                // See tryAcquire: the new deadline is anchored to the request time, not the
+                // response time, so a slow round trip can never extend the local view.
+                val requestedAtMillis = effectiveNowMillis()
                 val renewed = commands.eval<Long>(
                     RENEW_SCRIPT,
                     ScriptOutputType.INTEGER,
@@ -223,17 +242,17 @@ class RedisWorkerIdLeaseStore(
                     ttlMillis.toString(),
                 )
                 if (renewed != 1L) {
-                    metrics.heartbeatFailed()
-                    if (heartbeatFailures.incrementAndGet() >= heartbeatFailureThreshold) {
-                        invalidate(IllegalStateException("Redis worker lease was lost"))
-                    }
+                    // The key is gone or owned by someone else: ownership loss is definitive,
+                    // and another process may already be generating ids with this identity.
+                    // Fail closed immediately.
+                    recordMetric { metrics.heartbeatFailed() }
+                    invalidate(IllegalStateException("Redis worker lease was lost"))
                 } else {
-                    leaseUntilMillis = effectiveNowMillis() + ttlMillis
-                    heartbeatFailures.set(0)
-                    metrics.heartbeatSucceeded()
+                    leaseUntilMillis = requestedAtMillis + ttlMillis
+                    recordMetric { metrics.heartbeatSucceeded() }
                 }
-            } catch (failure: RuntimeException) {
-                metrics.heartbeatFailed()
+            } catch (failure: Exception) {
+                recordMetric { metrics.heartbeatFailed() }
                 // A connection exception does not prove that ownership was lost. Keep the lease
                 // usable until the last confirmed local deadline; isValid (and this heartbeat
                 // loop) will fail closed once that deadline has elapsed.
@@ -245,15 +264,15 @@ class RedisWorkerIdLeaseStore(
             if (valid.getAndSet(false)) {
                 runCatching { failureListener.onFailure(workerId, datacenterId, cause) }
                 activeLeases.remove(this)
-                metrics.activeLeases(activeLeases.size)
+                recordMetric { metrics.activeLeases(activeLeases.size) }
             }
         }
 
         override fun close() {
             if (!valid.getAndSet(false)) {
                 heartbeat.cancel(false)
-                if (activeLeases.remove(this)) metrics.released()
-                metrics.activeLeases(activeLeases.size)
+                if (activeLeases.remove(this)) recordMetric { metrics.released() }
+                recordMetric { metrics.activeLeases(activeLeases.size) }
                 return
             }
             heartbeat.cancel(false)
@@ -266,8 +285,8 @@ class RedisWorkerIdLeaseStore(
                 )
             }
             activeLeases.remove(this)
-            metrics.released()
-            metrics.activeLeases(activeLeases.size)
+            recordMetric { metrics.released() }
+            recordMetric { metrics.activeLeases(activeLeases.size) }
         }
     }
 

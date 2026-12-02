@@ -7,7 +7,90 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-No unreleased changes.
+### Changed
+
+- **Breaking:** `WorkerIdSource` helpers default to `bits = 5` (`WorkerIdSource.DEFAULT_BITS`),
+  the worker-id width of `SnowflakeIdGenerator`, instead of 10. Default results now fit a default
+  Snowflake generator; pass `bits = 10` (or your layout's `workerIdBits`) to keep the old range.
+  Note that hash-based ids (`hash`, `fromHostname`, `fromNetworkInterface`) are not unique: with 32
+  values two hosts share a worker id with >50% probability at about 7 hosts. Prefer a distributed
+  lease, `fromPodOrdinal`, or an explicit `fromEnv` value beyond tiny fleets.
+- **Behavior change:** `WorkerIdSource.fromPodOrdinal` returns `null` outside Kubernetes (no
+  `KUBERNETES_SERVICE_HOST`), so hosts such as `ip-10-0-1-245` fall back instead of being parsed as
+  an ordinal. Inside Kubernetes an ordinal that does not fit in `bits` still throws.
+- **Behavior change:** Redis and JDBC leases are invalidated on the *first* heartbeat that
+  proves ownership was lost (key/row now held by another owner). Previously a failure threshold
+  of 2 kept emitting ids for one more heartbeat while another process could already own the
+  worker id.
+- **Behavior change:** `WorkerIdSource.parseOrdinal` / `fromPodOrdinal` throw
+  `IllegalArgumentException` when the StatefulSet ordinal does not fit in `bits`, instead of
+  masking it onto another pod's worker id.
+- **Behavior change:** ULID decoding (`UlidParser`, `@ValidUlid`) is case-insensitive as the ULID
+  spec requires; lowercase and mixed-case strings are accepted. `I`, `L`, `O`, `U` remain invalid
+  and encoding still emits uppercase. Validation does not normalize: store
+  `UlidParser.canonicalize(value)` so case variants do not become distinct keys or mis-sort.
+- **Behavior change:** the `idkit` actuator endpoint adds a `generators` list; its `generator`
+  field is `null` when the context defines more than one `IdGenerator` bean (previously startup
+  failed in that case).
+- `JdbcWorkerIdLeaseStore.acquireAny` gains `initializeSchema` (default `true`) to skip DDL when
+  the schema is managed by migrations. The table DDL runs at most once per store, while missing
+  worker rows are re-inserted on every attempt so rows removed at runtime are healed.
+- Spring Boot: `idkit.backend` combined with a lease-less `idkit.generator.type` (UUID_V7, ULID,
+  NANOID) now fails validation with a clear message.
+
+### Added
+
+- `RecoveringLeasedIdGenerator.create(...)` overload exposing `recoveryScheduler`,
+  `recoveryRetryJitterMillis`, and `recoveryMaxRetryDelayMillis` to Java callers.
+- `UlidParser.canonicalize(ulid)` returns the canonical uppercase form of a valid ULID.
+
+### Removed
+
+- **Breaking:** the `heartbeatFailureThreshold` constructor parameter of
+  `JdbcWorkerIdLeaseStore` / `RedisWorkerIdLeaseStore` and the Spring Boot property
+  `idkit.heartbeat-failure-threshold`. With ownership loss failing closed immediately and
+  transient errors bounded by the local lease deadline, it no longer had any effect. Remove it
+  from constructor calls; a leftover Spring property is ignored by binding and flagged by IDE
+  metadata. To tolerate more transient renewal failures, shorten `heartbeatIntervalMillis` /
+  `idkit.heartbeat-interval`, which now only needs to be shorter than the lease TTL.
+
+### Fixed
+
+- Spring Boot JDBC/Redis lease Micrometer meters were registered under the literal name
+  `${properties.metrics.prefix}...` instead of the configured prefix.
+- Redis leases derived their local deadline from the response time, overestimating ownership by
+  the round-trip latency; the deadline is now anchored to the request time.
+- `RecoveringLeasedIdGenerator`: a failure while releasing the expired lease no longer closes the
+  freshly acquired replacement, and throwing metrics callbacks or unexpected errors can no longer
+  stop the recovery loop permanently.
+- `RecoveringLeasedIdGenerator` keeps one generator per `(workerId, datacenterId)` and reuses it
+  whenever that identity is acquired again (including A → B → A), instead of building a fresh
+  one that could re-emit ids from a window where the old generator ran ahead of the wall clock.
+  `generatorFactory` is now called at most once per identity.
+- A throwing `JdbcLeaseMetrics` / `RedisLeaseMetrics` sink can no longer cancel the lease
+  heartbeat (letting the lease lapse, or delaying detection of an ownership loss until the local
+  deadline) or make lease acquisition fail.
+- Flake/Snowflake with `timestampDivisor > 1` measured clock drift as whole slices: a 1 ms
+  regression across a slice boundary was treated as a full slice and threw, and sequence
+  overflow threw instead of waiting when a slice was wider than `clockRegressionTolerance`.
+- The `idkit` actuator endpoint now reports the lease selected by recovery and no longer fails
+  startup when the application defines several `IdGenerator` beans.
+- `UuidV7Parser.isValid(CharSequence)` / `@ValidUuidV7` reject non-canonical strings such as
+  `0-0-7000-8000-0` that `UUID.fromString` accepts.
+- JDBC helpers restore the connection's auto-commit mode before returning it to the pool, and a
+  failed lease construction no longer counts as two acquisition failures.
+- `RedisFencedScriptExecutor` advances the fencing token when the operation script returns early,
+  while `return false` / `return 0` still aborts without consuming the token (as before).
+- `UlidIdGenerator` rejects clocks outside the 48-bit range instead of emitting a wrapped
+  timestamp; `FlakeIdParser.timestampOf` rejects ids whose timestamp overflows.
+- `JdbcFencedOperationExecutor` no longer surfaces raw constraint or deadlock errors when callers
+  race on a new resource (unique violations from `MERGE` on SQL Server/Oracle, deadlocks on
+  MySQL/MariaDB): the token advance is retried, while a failure after the side effect started is
+  never retried. Only genuine races are retried — unique violations, deadlocks, and serialization
+  failures — not NOT NULL, CHECK, or foreign-key violations.
+- Redis fencing (`RedisFencingTokenValidator`, `RedisFencedScriptExecutor`) compares tokens
+  exactly; Lua's double-based `tonumber` treated tokens above 2^53 as equal. A corrupted stored
+  token now raises a script error.
 
 ## [3.2.2] - 2026-08-14
 

@@ -1,5 +1,7 @@
 package io.github.dornol.idkit.jdbc
 
+import io.github.dornol.idkit.worker.FencedOperationResult
+
 import com.microsoft.sqlserver.jdbc.SQLServerDataSource
 import com.mysql.cj.jdbc.MysqlDataSource
 import org.junit.jupiter.api.AfterAll
@@ -149,6 +151,39 @@ class JdbcAdditionalDialectIntegrationTest {
                 workers.submit(Callable { validator.accept("contention-resource", 20) })
             }.count { it.get(10, TimeUnit.SECONDS) }
             assertEquals(1, accepted)
+        } finally {
+            workers.shutdownNow()
+        }
+
+        exerciseFencedOperationContention(dataSource, dialect, suffix)
+    }
+
+    /**
+     * Many callers racing to create the *same, previously unseen* resource with the same token:
+     * exactly one side effect must run, every other caller must observe REJECTED_STALE, and no
+     * caller may see a raw unique-constraint error (MERGE/upsert races on MSSQL and Oracle).
+     */
+    private fun exerciseFencedOperationContention(dataSource: DataSource, dialect: JdbcLeaseDialect, suffix: String) {
+        val executor = JdbcFencedOperationExecutor(dataSource, dialect, "idkit_${suffix}_fenced")
+        executor.initialize()
+        val workers = Executors.newFixedThreadPool(16)
+        try {
+            repeat(20) { round ->
+                val resource = "fenced-contention-$round"
+                val sideEffects = java.util.concurrent.atomic.AtomicInteger()
+                val start = java.util.concurrent.CountDownLatch(1)
+                val futures = (1..16).map {
+                    workers.submit(Callable {
+                        start.await()
+                        executor.executeWithConnection(resource, 20) { sideEffects.incrementAndGet() }
+                    })
+                }
+                start.countDown()
+                val results = futures.map { it.get(30, TimeUnit.SECONDS) } // rethrows any SQL error
+                assertEquals(1, results.count { it == FencedOperationResult.APPLIED }, "round $round: $results")
+                assertEquals(15, results.count { it == FencedOperationResult.REJECTED_STALE }, "round $round")
+                assertEquals(1, sideEffects.get(), "round $round: the side effect must run exactly once")
+            }
         } finally {
             workers.shutdownNow()
         }

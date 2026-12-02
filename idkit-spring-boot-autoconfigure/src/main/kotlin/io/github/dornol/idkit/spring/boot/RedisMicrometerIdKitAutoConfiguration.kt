@@ -23,7 +23,7 @@ class RedisMicrometerIdKitAutoConfiguration {
         registry: MeterRegistry,
         properties: IdKitProperties,
     ): RedisLeaseMetrics = if (properties.metrics.enabled) {
-        MicrometerRedisLeaseMetrics(registry, "\${properties.metrics.prefix}.redis.lease")
+        MicrometerRedisLeaseMetrics(registry, "${properties.metrics.prefix}.redis.lease")
     } else {
         NoopRedisLeaseMetrics
     }

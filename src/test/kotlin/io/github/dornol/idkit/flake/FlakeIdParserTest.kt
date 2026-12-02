@@ -174,4 +174,13 @@ class FlakeIdParserTest {
             FlakeIdParser(timestampBits = 60, datacenterIdBits = 3, workerIdBits = 3)
         }
     }
+
+    @Test
+    fun `timestampOf rejects ids whose timestamp overflows epoch milliseconds`() {
+        // (2^41 - 1) slices of 10^7 ms each does not fit in a Long of milliseconds.
+        val parser = FlakeIdParser(timestampDivisor = 10_000_000L)
+        assertThrows<IllegalArgumentException> { parser.timestampOf(Long.MAX_VALUE) }
+        // A small delta under the same layout still decodes.
+        assertEquals(Instant.ofEpochMilli(10_000_000L), parser.timestampOf(1L shl 22))
+    }
 }
