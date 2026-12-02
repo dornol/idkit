@@ -242,4 +242,67 @@ class WorkerIdSourceTest {
         assertTrue(workerId in 0..31, "fromHostname() = $workerId must be in 0..31")
         io.github.dornol.idkit.flake.SnowflakeIdGenerator(workerId = workerId, datacenterId = 0)
     }
+
+    // --- fromPodOrdinal only parses inside Kubernetes ------------------------------------------
+
+    private val inKubernetes = mapOf("KUBERNETES_SERVICE_HOST" to "10.96.0.1")
+    private val outsideKubernetes = emptyMap<String, String>()
+
+    @Test
+    fun `outside Kubernetes digit-suffixed hostnames are never parsed and return null`() {
+        for (host in listOf("ip-10-0-1-245", "build-20261202", "api-3", "web-99999999999999")) {
+            assertNull(
+                WorkerIdSource.fromPodOrdinal(WorkerIdSource.DEFAULT_BITS, outsideKubernetes) { host },
+                "'$host' outside Kubernetes must fall back",
+            )
+        }
+    }
+
+    @Test
+    fun `outside Kubernetes the hostname is not even resolved`() {
+        val resolutions = java.util.concurrent.atomic.AtomicInteger()
+        assertNull(WorkerIdSource.fromPodOrdinal(5, outsideKubernetes) { resolutions.incrementAndGet(); "api-3" })
+        assertEquals(0, resolutions.get())
+    }
+
+    @Test
+    fun `an empty KUBERNETES_SERVICE_HOST counts as outside Kubernetes`() {
+        assertNull(WorkerIdSource.fromPodOrdinal(5, mapOf("KUBERNETES_SERVICE_HOST" to "")) { "api-40" })
+    }
+
+    @Test
+    fun `inside Kubernetes the StatefulSet ordinal is returned`() {
+        assertEquals(0, WorkerIdSource.fromPodOrdinal(5, inKubernetes) { "api-0" })
+        assertEquals(31, WorkerIdSource.fromPodOrdinal(5, inKubernetes) { "api-31" })
+        assertEquals(200, WorkerIdSource.fromPodOrdinal(10, inKubernetes) { "api-200" })
+    }
+
+    @Test
+    fun `inside Kubernetes a non-StatefulSet hostname returns null`() {
+        assertNull(WorkerIdSource.fromPodOrdinal(5, inKubernetes) { "api-7d9f8b6c5-x2k4p" })
+        assertNull(WorkerIdSource.fromPodOrdinal(5, inKubernetes) { "standalone" })
+    }
+
+    @Test
+    fun `inside Kubernetes an ordinal that does not fit fails fast instead of colliding`() {
+        val ex = assertThrows<IllegalArgumentException> {
+            WorkerIdSource.fromPodOrdinal(5, inKubernetes) { "api-32" }
+        }
+        assertTrue(ex.message!!.contains("api-32"), ex.message)
+    }
+
+    @Test
+    fun `the documented fallback chain works on a non-Kubernetes host`() {
+        val host = "ip-10-0-1-245"
+        val workerId = WorkerIdSource.fromPodOrdinal(5, outsideKubernetes) { host }
+            ?: WorkerIdSource.hash(host)
+        assertEquals(WorkerIdSource.hash(host), workerId)
+        io.github.dornol.idkit.flake.SnowflakeIdGenerator(workerId = workerId, datacenterId = 0)
+    }
+
+    @Test
+    fun `fromPodOrdinal validates bits before looking at the environment`() {
+        assertThrows<IllegalArgumentException> { WorkerIdSource.fromPodOrdinal(0, outsideKubernetes) { "api-1" } }
+        assertThrows<IllegalArgumentException> { WorkerIdSource.fromPodOrdinal(32, inKubernetes) { "api-1" } }
+    }
 }

@@ -16,11 +16,14 @@ import java.util.function.Supplier
  * Reacquires a worker lease after it expires and atomically swaps to a generator built for the
  * new worker identity. Calls fail closed while no valid lease is available.
  *
- * When the reacquired lease carries the **same** `(workerId, datacenterId)` as the lost one, the
- * existing generator instance is kept and [generatorFactory] is not called. A fresh generator
- * would forget the last timestamp it emitted: if the old one was running ahead of the wall clock
- * (a borrowed slice, or an absorbed clock regression), the new one could re-emit ids from that
- * window under the same worker id. Reusing the instance preserves monotonicity across recovery.
+ * Generators are kept **per worker identity** `(workerId, datacenterId)`: [generatorFactory] is
+ * called at most once per identity, and whenever a lease for an identity this instance has used
+ * before is acquired again — immediately or after other identities in between (A → B → A) — the
+ * existing generator for it is reused. A fresh generator would forget the last timestamp it
+ * emitted: if the old one was running ahead of the wall clock (a borrowed slice, or an absorbed
+ * clock regression), the new one could re-emit ids from that window under the same worker id.
+ * The factory should therefore derive the generator from the identity only, not from
+ * lease-specific state such as the fencing token.
  */
 class RecoveringLeasedIdGenerator<T>(
     initialLease: WorkerIdLease,
@@ -95,7 +98,12 @@ class RecoveringLeasedIdGenerator<T>(
     private val log = LoggerFactory.getLogger(RecoveringLeasedIdGenerator::class.java)
     private val closed = AtomicBoolean(false)
     private val recovering = AtomicBoolean(false)
-    private val state = AtomicReference(State(initialGenerator, LeasedIdGenerator(initialGenerator, initialLease)))
+    private val state = AtomicReference(State(LeasedIdGenerator(initialGenerator, initialLease)))
+    /** One generator per identity ever used; only the recovery thread writes (under `recovering`). */
+    private val generatorsByIdentity: MutableMap<Pair<Int, Int>, IdGenerator<T>> =
+        java.util.concurrent.ConcurrentHashMap<Pair<Int, Int>, IdGenerator<T>>().apply {
+            put(identityOf(initialLease), initialGenerator)
+        }
     private val lastFailure = AtomicReference<Throwable?>(null)
     private val attempts = AtomicLong()
     private val failures = AtomicLong()
@@ -155,14 +163,11 @@ class RecoveringLeasedIdGenerator<T>(
 
             val newLease = acquire()
             val replacement = try {
-                // Only this thread swaps `state` (guarded by `recovering`), so `current` is still
-                // the state being replaced.
-                val delegate = if (sameIdentity(current.generator.lease, newLease)) {
-                    current.delegate
-                } else {
-                    generatorFactory(newLease)
-                }
-                State(delegate, LeasedIdGenerator(delegate, newLease))
+                // Cached only after the factory succeeds, so a failing factory is retried later.
+                val identity = identityOf(newLease)
+                val delegate = generatorsByIdentity[identity]
+                    ?: generatorFactory(newLease).also { generatorsByIdentity[identity] = it }
+                State(LeasedIdGenerator(delegate, newLease))
             } catch (failure: Exception) {
                 closeQuietly(newLease, failure)
                 throw failure
@@ -267,9 +272,7 @@ class RecoveringLeasedIdGenerator<T>(
         override fun get(timeout: Long, unit: TimeUnit): Any? = null
     }
 
-    private fun sameIdentity(previous: WorkerIdLease, next: WorkerIdLease): Boolean =
-        previous.workerId == next.workerId && previous.datacenterId == next.datacenterId
+    private fun identityOf(lease: WorkerIdLease): Pair<Int, Int> = lease.workerId to lease.datacenterId
 
-    /** [delegate] is the unguarded generator, kept so it can be reused for the same identity. */
-    private class State<T>(val delegate: IdGenerator<T>, val generator: LeasedIdGenerator<T>)
+    private class State<T>(val generator: LeasedIdGenerator<T>)
 }

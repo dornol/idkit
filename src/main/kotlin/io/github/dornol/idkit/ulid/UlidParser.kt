@@ -61,6 +61,22 @@ object UlidParser {
      */
     fun isValid(ulid: String): Boolean = isValidUlid(ulid)
 
+    /**
+     * Returns the canonical uppercase form of [ulid].
+     *
+     * Decoding accepts either case, so `01hzx...` and `01HZX...` denote the same ULID. Store and
+     * compare the canonical form: otherwise case variants become distinct keys, and lowercase
+     * strings sort after every uppercase one, breaking the ordering ULIDs are chosen for.
+     *
+     * @throws IllegalArgumentException if [ulid] is not a valid ULID.
+     * @since 4.0.0
+     */
+    fun canonicalize(ulid: String): String {
+        require(isValidUlid(ulid)) { "Invalid ULID: '$ulid'" }
+        // Validation guarantees ASCII Crockford characters, so this is locale-independent.
+        return ulid.uppercase()
+    }
+
     private fun packToBytes(ts: Long, randomHi: Long, randomLo: Long): ByteArray {
         val bytes = ByteArray(16)
         bytes[0] = (ts ushr 40).toByte()

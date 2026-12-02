@@ -268,9 +268,10 @@ open class FlakeIdGenerator(
      *    as long as the start of the borrowed slice leads the wall clock by at most
      *    [clockRegressionTolerance] (measured in real milliseconds).
      *  - If borrowing would exceed the budget and a slice is wider than the tolerance
-     *    (`timestampDivisor > tolerance`), it waits for the wall clock instead, as long as the
-     *    current slice leads the wall clock by no more than the tolerance (so the wait is
-     *    bounded). A whole coarse slice could never be borrowed, yet waiting is safe.
+     *    (`timestampDivisor > tolerance`), it busy-waits for the next slice instead — like strict
+     *    mode — as long as the current slice leads the wall clock by no more than the tolerance.
+     *    The wait can last up to `timestampDivisor + tolerance` ms and blocks other callers, since
+     *    the monitor is held; size `timestampDivisor` and the sequence bits for the throughput.
      *  - Otherwise (narrow slices whose borrow budget is exhausted, or a regression beyond the
      *    tolerance), [ClockMovedBackwardsException] is thrown.
      */
@@ -284,10 +285,12 @@ open class FlakeIdGenerator(
                 val borrowed = incrementSlice(current)
                 val borrowLeadMs = leadMillis(borrowed, nowMillis)
                 if (borrowLeadMs <= toleranceMillis) return borrowed
-                // A slice wider than the budget can never be borrowed in full, so waiting is the
-                // only way forward; it is bounded because the current slice leads the wall clock
-                // by at most the tolerance. With narrow slices the borrow budget is meaningful
-                // and exhausting it is reported as a regression (pre-existing contract).
+                // A slice wider than the budget can never be borrowed in full, so waiting for the
+                // wall clock is the only way forward. The wait lasts until the next slice starts:
+                // up to `timestampDivisor + tolerance` ms (the current slice may lead the wall
+                // clock by at most the tolerance), busy-spinning while holding the monitor exactly
+                // like strict mode. With narrow slices the borrow budget is meaningful and
+                // exhausting it is reported as a regression (pre-existing contract).
                 val canWait = timestampDivisor > toleranceMillis &&
                         leadMillis(current, nowMillis) <= toleranceMillis
                 if (!canWait) {

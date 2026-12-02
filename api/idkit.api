@@ -201,6 +201,7 @@ public class io/github/dornol/idkit/ulid/UlidIdGenerator : io/github/dornol/idki
 
 public final class io/github/dornol/idkit/ulid/UlidParser {
 	public static final field INSTANCE Lio/github/dornol/idkit/ulid/UlidParser;
+	public final fun canonicalize (Ljava/lang/String;)Ljava/lang/String;
 	public final fun fromBytes ([B)Ljava/lang/String;
 	public final fun isValid (Ljava/lang/String;)Z
 	public final fun timestampOf (Ljava/lang/String;)Ljava/time/Instant;

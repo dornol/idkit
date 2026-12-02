@@ -18,6 +18,13 @@ import java.net.NetworkInterface
  * [io.github.dornol.idkit.flake.SnowflakeIdGenerator], so default results can be passed to a
  * Snowflake generator directly. Pass the generator's `workerIdBits` for custom Flake layouts.
  *
+ * **Hash-based ids collide.** [hash], [fromHostname], and [fromNetworkInterface] map arbitrary
+ * names onto `2^bits` values, so distinct hosts can share a worker id and then emit duplicate
+ * ids. With the default 5 bits (32 values) the chance of at least one collision passes 50% at
+ * about 7 hosts (birthday bound). Use them only for very small fleets or local development;
+ * prefer unique sources — a distributed lease ([WorkerIdLease]), [fromPodOrdinal], or an
+ * explicitly assigned [fromEnv] value — for anything larger.
+ *
  * @since 2.2.0
  */
 object WorkerIdSource {
@@ -34,6 +41,9 @@ object WorkerIdSource {
     /**
      * Maps [value] deterministically to `[0, 2^bits)` using [String.hashCode] masked to [bits].
      * Stable across JVM restarts (the JLS specifies `String.hashCode`).
+     *
+     * Not unique: different values can map to the same id (see the collision note on
+     * [WorkerIdSource]). Changing [bits] also changes the result for the same value.
      */
     fun hash(value: String, bits: Int = DEFAULT_BITS): Int {
         require(bits in 1..31) { "bits must be between 1 and 31, was $bits" }
@@ -76,12 +86,34 @@ object WorkerIdSource {
     fun fromHostname(bits: Int = DEFAULT_BITS): Int = hash(localHostname(), bits)
 
     /**
-     * Convenience: [parseOrdinal] of the local hostname. Returns `null` when the current
-     * hostname does not fit the StatefulSet pattern.
+     * Convenience: the StatefulSet ordinal of the local pod, via [parseOrdinal] on the local
+     * hostname.
+     *
+     * Returns `null` — so callers can fall back, e.g. `fromPodOrdinal() ?: fromEnv()` — when:
+     *  - the process is **not running in Kubernetes** (no `KUBERNETES_SERVICE_HOST` env var).
+     *    Outside a pod there is no pod ordinal, and hostnames such as EC2's `ip-10-0-1-245` or
+     *    `build-20261202` merely happen to end in digits; they are never parsed.
+     *  - the hostname does not end with `-<digits>`.
+     *
+     * Inside Kubernetes an ordinal that does not fit in [bits] still throws: silently falling
+     * back would hand two pods the same worker id.
      *
      * Uses the same hostname-resolution order as [fromHostname].
+     *
+     * @throws IllegalArgumentException inside Kubernetes when the ordinal does not fit in [bits].
      */
-    fun fromPodOrdinal(bits: Int = DEFAULT_BITS): Int? = parseOrdinal(localHostname(), bits)
+    fun fromPodOrdinal(bits: Int = DEFAULT_BITS): Int? =
+        fromPodOrdinal(bits, System.getenv()) { localHostname() }
+
+    /** Testable core of [fromPodOrdinal]; [hostname] is only resolved inside Kubernetes. */
+    internal fun fromPodOrdinal(bits: Int, env: Map<String, String>, hostname: () -> String): Int? {
+        require(bits in 1..31) { "bits must be between 1 and 31, was $bits" }
+        if (env[KUBERNETES_ENV].isNullOrEmpty()) return null
+        return parseOrdinal(hostname(), bits)
+    }
+
+    /** Injected into every Kubernetes pod regardless of `enableServiceLinks`. */
+    private const val KUBERNETES_ENV = "KUBERNETES_SERVICE_HOST"
 
     /**
      * Reads [name] from [env] and parses it as an `Int`.

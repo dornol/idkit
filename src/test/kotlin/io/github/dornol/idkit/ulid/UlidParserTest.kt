@@ -97,6 +97,37 @@ class UlidParserTest {
     }
 
     @Test
+    fun `canonicalize returns the uppercase form for any valid case variant`() {
+        val gen = UlidIdGenerator()
+        repeat(100) {
+            val upper = gen.nextId()
+            assertEquals(upper, UlidParser.canonicalize(upper))
+            assertEquals(upper, UlidParser.canonicalize(upper.lowercase()))
+            val mixed = upper.mapIndexed { i, c -> if (i % 3 == 0) c.lowercaseChar() else c }.joinToString("")
+            assertEquals(upper, UlidParser.canonicalize(mixed))
+        }
+    }
+
+    @Test
+    fun `canonical forms restore generation order that lowercase input would break`() {
+        val gen = UlidIdGenerator()
+        val ordered = List(50) { gen.nextId() }
+        // Simulate clients submitting alternating cases.
+        val submitted = ordered.mapIndexed { i, id -> if (i % 2 == 0) id.lowercase() else id }
+        assertNotEquals(ordered, submitted.sorted(), "raw mixed-case strings do not sort in generation order")
+        assertEquals(ordered, submitted.map(UlidParser::canonicalize).sorted())
+        assertEquals(ordered.size, submitted.map(UlidParser::canonicalize).toSet().size)
+    }
+
+    @Test
+    fun `canonicalize rejects invalid input`() {
+        val valid = UlidIdGenerator().nextId()
+        for (bad in listOf("", valid.dropLast(1), valid + "0", valid.dropLast(1) + "u", "8" + valid.drop(1))) {
+            assertThrows<IllegalArgumentException>("'$bad' must be rejected") { UlidParser.canonicalize(bad) }
+        }
+    }
+
+    @Test
     fun `lowercase timestamp overflow is still rejected`() {
         // '8' has no case, but the boundary must hold for a lowercase body as well.
         assertFalse(UlidParser.isValid("8zzzzzzzzzzzzzzzzzzzzzzzzz"))

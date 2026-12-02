@@ -374,6 +374,112 @@ class RecoveringLeasedIdGeneratorTest {
         }
     }
 
+    @Test
+    fun `returning to an earlier identity via another one reuses its original generator`() {
+        val scheduler = Executors.newSingleThreadScheduledExecutor()
+        val workerA = TestLease(workerId = 3)
+        val workerB = TestLease(workerId = 4)
+        val workerAAgain = TestLease(workerId = 3)
+        val leases = java.util.ArrayDeque(listOf<WorkerIdLease>(workerB, workerAAgain))
+        val factoryCalls = java.util.concurrent.CopyOnWriteArrayList<Int>()
+        val generator = RecoveringLeasedIdGenerator<Long>(
+            initialLease = workerA,
+            initialGenerator = CountingGenerator(),
+            scheduler = scheduler,
+            recoveryRetryDelayMillis = 20,
+            acquire = { leases.removeFirst() },
+            generatorFactory = { lease -> factoryCalls += lease.workerId; CountingGenerator() },
+        )
+
+        try {
+            assertEquals(listOf(0L, 1L, 2L), generator.nextIds(3)) // A's generator
+            workerA.valid = false
+            eventually { generator.currentLease === workerB }
+            assertEquals(listOf(0L, 1L), generator.nextIds(2)) // B's fresh generator
+            workerB.valid = false
+            eventually { generator.currentLease === workerAAgain }
+
+            assertEquals(listOf(4), factoryCalls, "the factory runs once per identity (only for B)")
+            assertEquals(listOf(3L, 4L), generator.nextIds(2), "A continues where it stopped")
+        } finally {
+            generator.close()
+            scheduler.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `A to B to A recovery never re-emits ids from A's borrowed time window`() {
+        val clock = io.github.dornol.idkit.testing.TestClock()
+        fun flakeFor(lease: WorkerIdLease) = io.github.dornol.idkit.flake.FlakeIdGenerator(
+            timestampBits = 50,
+            datacenterIdBits = 5,
+            workerIdBits = 5,
+            datacenterId = lease.datacenterId,
+            workerId = lease.workerId,
+            clock = clock,
+        )
+        val scheduler = Executors.newSingleThreadScheduledExecutor()
+        val workerA = TestLease(workerId = 5)
+        val workerB = TestLease(workerId = 6)
+        val workerAAgain = TestLease(workerId = 5)
+        val leases = java.util.ArrayDeque(listOf<WorkerIdLease>(workerB, workerAAgain))
+        val generator = RecoveringLeasedIdGenerator(
+            initialLease = workerA,
+            initialGenerator = flakeFor(workerA),
+            scheduler = scheduler,
+            recoveryRetryDelayMillis = 20,
+            acquire = { leases.removeFirst() },
+            generatorFactory = ::flakeFor,
+        )
+
+        try {
+            val fromA = generator.nextIds(32) // frozen clock: A runs 3 ms ahead
+            workerA.valid = false
+            eventually { generator.currentLease === workerB }
+            generator.nextIds(8)
+            workerB.valid = false
+            eventually { generator.currentLease === workerAAgain }
+            val fromAAgain = generator.nextIds(32)
+
+            val all = fromA + fromAAgain
+            assertEquals(all.size, all.toSet().size, "worker 5 must never repeat an id")
+            for (i in 1 until all.size) assertTrue(all[i] > all[i - 1], "worker 5 ids must keep increasing at i=$i")
+        } finally {
+            generator.close()
+            scheduler.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `a failing factory is not cached and is retried on the next recovery`() {
+        val scheduler = Executors.newSingleThreadScheduledExecutor()
+        val first = TestLease(workerId = 1)
+        val attempts = AtomicInteger()
+        val factoryCalls = AtomicInteger()
+        val generator = RecoveringLeasedIdGenerator<Long>(
+            initialLease = first,
+            initialGenerator = CountingGenerator(),
+            scheduler = scheduler,
+            recoveryRetryDelayMillis = 20,
+            acquire = { attempts.incrementAndGet(); TestLease(workerId = 2) },
+            generatorFactory = {
+                if (factoryCalls.incrementAndGet() == 1) error("factory failed once")
+                CountingGenerator()
+            },
+        )
+
+        try {
+            first.valid = false
+            eventually { generator.currentLease.workerId == 2 }
+            assertEquals(2, factoryCalls.get(), "the failed build is retried, not served from the cache")
+            assertEquals(0L, generator.nextId())
+            assertEquals(1L, generator.recoveryFailures)
+        } finally {
+            generator.close()
+            scheduler.shutdownNow()
+        }
+    }
+
     private fun generatorFor(lease: WorkerIdLease): IdGenerator<Int> = object : IdGenerator<Int> {
         override fun nextId(): Int = lease.workerId
     }

@@ -11,8 +11,10 @@ import io.lettuce.core.api.sync.RedisCommands
  *  - `KEYS[1]` and `ARGV[1]` are reserved for the fencing key and token. Your
  *    [execute] `operationKeys` are therefore available as `KEYS[2]`, `KEYS[3]`, … and your
  *    `operationArgs` as `ARGV[2]`, `ARGV[3]`, ….
- *  - The script body runs inside a Lua function, so a `return` statement only ends your
- *    operation; the fencing token is still advanced afterwards. The returned value is ignored.
+ *  - The script body runs inside a Lua function. Returning `false` or `0` aborts: the fencing
+ *    token is **not** advanced and [execute] returns [FencedOperationResult.REJECTED_STALE]
+ *    (the same as earlier versions, where `return 0` ended the script before the token write).
+ *    Any other return value, or no return at all, counts as applied and advances the token.
  *  - If the script raises an error, the token is not advanced. Note that Redis does not roll
  *    back writes the script already performed before the error.
  */
@@ -36,7 +38,9 @@ class RedisFencedScriptExecutor(
                 "local current = redis.call('get', KEYS[1]); " +
                 "if current and not idkit_is_newer(ARGV[1], current) then return 0 end; " +
                 "local function idkit_operation()\n" + operationScript + "\nend; " +
-                "idkit_operation(); redis.call('set', KEYS[1], ARGV[1]); return 1"
+                "local idkit_result = idkit_operation(); " +
+                "if idkit_result == false or idkit_result == 0 then return 0 end; " +
+                "redis.call('set', KEYS[1], ARGV[1]); return 1"
         val result = commands.eval<Long>(
             script,
             ScriptOutputType.INTEGER,

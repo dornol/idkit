@@ -642,6 +642,52 @@ class RedisWorkerIdLeaseStoreIntegrationTest {
     }
 
     @Test
+    fun `Redis fenced script treats return 0 as an abort that does not consume the token`() {
+        val executor = RedisFencedScriptExecutor(connection.sync(), "test:fenced-abort")
+        // Skip the write when the value is already current — a common conditional-abort idiom.
+        val operation = "if redis.call('get', KEYS[2]) == ARGV[2] then return 0 end; redis.call('set', KEYS[2], ARGV[2])"
+        val keys = arrayOf("test:fenced-abort:value")
+        val applied = io.github.dornol.idkit.worker.FencedOperationResult.APPLIED
+        val rejected = io.github.dornol.idkit.worker.FencedOperationResult.REJECTED_STALE
+        try {
+            assertEquals(applied, executor.execute("orders", 5, operation, keys, arrayOf("v1")))
+            assertEquals("5", connection.sync().get("test:fenced-abort:orders"))
+
+            assertEquals(rejected, executor.execute("orders", 6, operation, keys, arrayOf("v1")), "aborted")
+            assertEquals("5", connection.sync().get("test:fenced-abort:orders"), "an abort must not advance the token")
+
+            // Token 6 was not consumed by the abort, so it can still apply a real change.
+            assertEquals(applied, executor.execute("orders", 6, operation, keys, arrayOf("v2")))
+            assertEquals("6", connection.sync().get("test:fenced-abort:orders"))
+            assertEquals("v2", connection.sync().get("test:fenced-abort:value"))
+        } finally {
+            connection.sync().del("test:fenced-abort:orders", "test:fenced-abort:value")
+        }
+    }
+
+    @Test
+    fun `Redis fenced script return values other than false or 0 count as applied`() {
+        val executor = RedisFencedScriptExecutor(connection.sync(), "test:fenced-returns")
+        val applied = io.github.dornol.idkit.worker.FencedOperationResult.APPLIED
+        val rejected = io.github.dornol.idkit.worker.FencedOperationResult.REJECTED_STALE
+        try {
+            assertEquals(rejected, executor.execute("a", 1, "return false"))
+            assertEquals(null, connection.sync().get("test:fenced-returns:a"), "return false aborts")
+            assertEquals(rejected, executor.execute("a", 1, "return 0"))
+            assertEquals(null, connection.sync().get("test:fenced-returns:a"), "return 0 aborts")
+
+            var token = 1L
+            for (body in listOf("return 1", "return 'ok'", "return true", "local x = 1", "return {}")) {
+                token++
+                assertEquals(applied, executor.execute("a", token, body), "'$body' must apply")
+                assertEquals(token.toString(), connection.sync().get("test:fenced-returns:a"), "'$body' advances the token")
+            }
+        } finally {
+            connection.sync().del("test:fenced-returns:a")
+        }
+    }
+
+    @Test
     fun `Redis fenced script does not advance token when operation script fails`() {
         val executor = RedisFencedScriptExecutor(connection.sync(), "test:fenced-error")
         assertThrows<RuntimeException> {

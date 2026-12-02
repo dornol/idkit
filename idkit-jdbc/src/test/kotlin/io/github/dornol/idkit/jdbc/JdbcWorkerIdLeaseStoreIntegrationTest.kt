@@ -617,6 +617,62 @@ class JdbcWorkerIdLeaseStoreIntegrationTest {
         second.close()
     }
 
+    @Test
+    fun `acquireAny re-creates worker rows removed at runtime without rerunning DDL`() {
+        val ddlStatements = AtomicInteger()
+        val healingStore = JdbcWorkerIdLeaseStore(
+            dataSource = dataSource.countingCreateStatement(ddlStatements),
+            scheduler = scheduler,
+            dialect = JdbcLeaseDialect.POSTGRESQL,
+            tableName = "idkit_test_worker_lease",
+        )
+        healingStore.acquireAny(2, 47, "healing", 5_000).close()
+        val ddlAfterFirst = ddlStatements.get()
+
+        // An operator truncates the slot rows while the application keeps running.
+        dataSource.connection.use { connection ->
+            connection.prepareStatement("DELETE FROM idkit_test_worker_lease WHERE datacenter_id = 47")
+                .use { it.executeUpdate() }
+        }
+        assertNull(store.inspect(0, 47), "precondition: the rows are gone")
+
+        val reacquired = healingStore.acquireAny(2, 47, "healing", 5_000)
+        assertEquals(0, reacquired.workerId, "the missing rows must be re-inserted and claimable")
+        assertNotNull(store.inspect(1, 47), "every slot in the range is restored")
+        assertEquals(ddlAfterFirst, ddlStatements.get(), "healing rows is DML only; DDL still runs once")
+        reacquired.close()
+    }
+
+    @Test
+    fun `recovery succeeds after the worker rows were removed while the lease was held`() {
+        val healingStore = JdbcWorkerIdLeaseStore(
+            dataSource = dataSource,
+            scheduler = scheduler,
+            dialect = JdbcLeaseDialect.POSTGRESQL,
+            tableName = "idkit_test_worker_lease",
+        )
+        val initial = healingStore.acquireAny(2, 48, "recovery-healing", 900)
+        val generator = RecoveringLeasedIdGenerator(
+            initialLease = initial,
+            initialGenerator = workerGenerator(initial),
+            scheduler = scheduler,
+            recoveryRetryDelayMillis = 50,
+            acquire = { healingStore.acquireAny(2, 48, "recovery-healing", 900) },
+            generatorFactory = ::workerGenerator,
+        )
+        try {
+            dataSource.connection.use { connection ->
+                connection.prepareStatement("DELETE FROM idkit_test_worker_lease WHERE datacenter_id = 48")
+                    .use { it.executeUpdate() }
+            }
+            // The heartbeat now updates zero rows → the lease is lost → recovery must reacquire.
+            eventually { generator.currentLease !== initial && generator.currentLease.isValid }
+            assertTrue(generator.nextId() >= 0)
+        } finally {
+            generator.close()
+        }
+    }
+
     // --- throwing metrics must not affect the heartbeat ----------------------------------------
 
     /** Metrics sink whose selected callbacks throw; counts heartbeat outcomes before throwing. */
@@ -782,6 +838,36 @@ class JdbcWorkerIdLeaseStoreIntegrationTest {
     }
 
     @Test
+    fun `fenced operation does not retry deterministic constraint violations`() {
+        // CHECK / NOT NULL share SQLState class 23 with unique violations but never succeed on retry.
+        for ((index, failure) in listOf("23514" to 0, "23502" to 0, "23000" to 1048).withIndex()) {
+            val table = "idkit_test_fenced_retry_det_$index"
+            val upserts = AtomicInteger()
+            val executor = freshExecutor(
+                dataSource.failingStatements("INSERT INTO $table", upserts, Int.MAX_VALUE, failure.first, failure.second),
+                table,
+            )
+            val ex = assertThrows<SQLException> { executor.execute("det-resource", 7) { error("must not run") } }
+            assertEquals(failure.first, ex.sqlState)
+            assertEquals(1, upserts.get(), "${failure.first}/${failure.second} must fail on the first attempt")
+        }
+    }
+
+    @Test
+    fun `fenced operation retries vendor duplicate-key codes reported as 23000`() {
+        for ((index, vendorCode) in listOf(1, 1062, 2601, 2627).withIndex()) {
+            val table = "idkit_test_fenced_retry_vendor_$index"
+            val upserts = AtomicInteger()
+            val executor = freshExecutor(
+                dataSource.failingStatements("INSERT INTO $table", upserts, failFirst = 1, sqlState = "23000", vendorCode = vendorCode),
+                table,
+            )
+            assertEquals(FencedOperationResult.APPLIED, executor.execute("vendor-resource", 7) {})
+            assertEquals(2, upserts.get(), "vendor code $vendorCode must be retried once")
+        }
+    }
+
+    @Test
     fun `a conflict raised by the operation itself is never retried`() {
         val table = "idkit_test_fenced_retry_op"
         val executor = freshExecutor(dataSource, table)
@@ -838,6 +924,7 @@ class JdbcWorkerIdLeaseStoreIntegrationTest {
         counter: AtomicInteger,
         failFirst: Int,
         sqlState: String,
+        vendorCode: Int = 0,
     ): DataSource = wrapConnections { connection ->
         proxy<java.sql.Connection>(connection) { method, args, invoke ->
             val result = invoke()
@@ -845,7 +932,7 @@ class JdbcWorkerIdLeaseStoreIntegrationTest {
                 val statement = result as java.sql.PreparedStatement
                 proxy<java.sql.PreparedStatement>(statement) { statementMethod, _, invokeStatement ->
                     if (statementMethod.name == "executeUpdate" && counter.incrementAndGet() <= failFirst) {
-                        throw SQLException("simulated conflict", sqlState)
+                        throw SQLException("simulated conflict", sqlState, vendorCode)
                     }
                     invokeStatement()
                 }

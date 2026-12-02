@@ -642,6 +642,15 @@ Available strategies:
 results fit `SnowflakeIdGenerator` directly. Pass your layout's `workerIdBits` for custom Flake
 generators.
 
+`fromPodOrdinal()` returns `null` outside Kubernetes, so the fallback chain above also works on
+hosts whose names merely end in digits (for example EC2's `ip-10-0-1-245`). Inside Kubernetes an
+ordinal that does not fit in `bits` throws rather than colliding with another pod.
+
+Hash-based strategies (`hash`, `fromHostname`, `fromNetworkInterface`) are **not unique**: with the
+default 32 values, two hosts share a worker id with more than 50% probability at around 7 hosts.
+Use them only for very small fleets; otherwise prefer a distributed lease, `fromPodOrdinal`, or an
+explicitly assigned `fromEnv` value.
+
 The pure functions (`hash`, `parseOrdinal`, `fromEnv(..., env = ...)`) take their source as an argument, so deterministic tests can exercise the exact same logic without touching the JVM's environment.
 
 ## Clock injection

@@ -46,8 +46,9 @@ class JdbcWorkerIdLeaseStore(
     }
 
     private val activeLeases = ConcurrentHashMap.newKeySet<JdbcWorkerIdLease>()
-    /** `(datacenterId, workerCount)` pairs whose schema [acquireAny] already initialized. */
-    private val initializedSlots = ConcurrentHashMap.newKeySet<Pair<Int, Int>>()
+    /** Set once [acquireAny] has run the table DDL; guarded by [schemaLock]. */
+    @Volatile private var tableCreated = false
+    private val schemaLock = Any()
     private val closed = AtomicBoolean(false)
     /** Prevents a wall-clock rollback from extending a locally held lease. */
     private val effectiveClock = object : LeaseClock {
@@ -118,6 +119,12 @@ class JdbcWorkerIdLeaseStore(
         ensureOpen()
         require(workerCount > 0) { "workerCount must be > 0" }
         require(datacenterId >= 0) { "datacenterId must be >= 0" }
+        createTableIfMissing()
+        insertMissingWorkerRows(workerCount, datacenterId)
+    }
+
+    /** DDL: creates the lease table and the fencing column when absent. Idempotent. */
+    private fun createTableIfMissing() {
         dataSource.connection.use { connection ->
             val createSql = if (dialect === JdbcLeaseDialect.MSSQL || dialect === JdbcLeaseDialect.ORACLE) {
                 dialect.createTableSql.format(tableName, tableName, "${tableName}_pk")
@@ -134,6 +141,12 @@ class JdbcWorkerIdLeaseStore(
                     }
                 }
             }
+        }
+    }
+
+    /** DML only: inserts any missing worker rows for the slot range. Idempotent and cheap. */
+    private fun insertMissingWorkerRows(workerCount: Int, datacenterId: Int) {
+        dataSource.connection.use { connection ->
             connection.inManualTransaction {
                 connection.prepareLeaseStatement(dialect.insertIfAbsentSql(tableName)).use { statement ->
                     for (workerId in 0 until workerCount) {
@@ -290,9 +303,9 @@ class JdbcWorkerIdLeaseStore(
      * Acquires the first available worker id in `0 until workerCount`.
      *
      * @param initializeSchema when `true` (default, the historical behavior) the lease table and
-     *   worker rows are created if missing before the first acquisition. The DDL runs at most once
-     *   per store instance for a given `(datacenterId, workerCount)`, not on every retry or
-     *   recovery. Pass `false` when the schema is managed by migrations and the application's
+     *   worker rows are created if missing. The table DDL runs at most once per store instance;
+     *   missing worker rows are re-inserted (DML only) on every attempt, so rows removed at runtime
+     *   are healed. Pass `false` when the schema is managed by migrations and the application's
      *   database account has no DDL privileges; combine with [validateSchema] if desired.
      */
     fun acquireAny(
@@ -327,15 +340,22 @@ class JdbcWorkerIdLeaseStore(
         )
     }
 
-    /** Runs [initialize] once per `(datacenterId, workerCount)`; concurrent callers wait for it. */
+    /**
+     * Runs the table DDL at most once per store (concurrent callers wait for it), then re-inserts
+     * missing worker rows on *every* call. The row step is plain DML, so rows removed while the
+     * application runs (a truncate, a recreated table) are healed on the next acquisition or
+     * recovery attempt instead of leaving every later attempt without a row to claim.
+     */
     private fun ensureSchemaInitialized(workerCount: Int, datacenterId: Int) {
-        val key = datacenterId to workerCount
-        if (key in initializedSlots) return
-        synchronized(initializedSlots) {
-            if (key in initializedSlots) return
-            initialize(workerCount, datacenterId)
-            initializedSlots += key
+        if (!tableCreated) {
+            synchronized(schemaLock) {
+                if (!tableCreated) {
+                    createTableIfMissing()
+                    tableCreated = true
+                }
+            }
         }
+        insertMissingWorkerRows(workerCount, datacenterId)
     }
 
     private fun sleepBeforeAcquisitionRetry(delayMillis: Long) {
