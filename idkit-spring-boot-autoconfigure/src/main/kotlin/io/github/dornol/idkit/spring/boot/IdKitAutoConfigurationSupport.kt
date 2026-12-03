@@ -34,9 +34,6 @@ internal object IdKitAutoConfigurationSupport {
         require(properties.recovery.maxRetryDelay >= properties.recovery.retryDelay) {
             "idkit.recovery.max-retry-delay must be >= retry-delay"
         }
-        require(properties.heartbeatFailureThreshold in 1..2) {
-            "idkit.heartbeat-failure-threshold must be between 1 and 2 so the lease fails before TTL expiry"
-        }
         validateHeartbeatInterval(properties)
         require(properties.backendOperationTimeout.isPositiveDuration()) {
             "idkit.backend-operation-timeout must be positive"
@@ -60,13 +57,8 @@ internal object IdKitAutoConfigurationSupport {
         val interval = properties.heartbeatInterval ?: return
         require(interval.isPositiveDuration()) { "idkit.heartbeat-interval must be positive" }
         val intervalMillis = interval.toMillis()
-        require(
-            intervalMillis > 0 &&
-                    runCatching {
-                        Math.multiplyExact(intervalMillis, properties.heartbeatFailureThreshold.toLong())
-                    }.getOrDefault(Long.MAX_VALUE) < properties.leaseTtl.toMillis(),
-        ) {
-            "idkit.heartbeat-interval and heartbeat-failure-threshold must detect lease loss before lease-ttl"
+        require(intervalMillis > 0 && intervalMillis < properties.leaseTtl.toMillis()) {
+            "idkit.heartbeat-interval must be shorter than idkit.lease-ttl"
         }
     }
 
@@ -128,3 +120,10 @@ internal object IdKitAutoConfigurationSupport {
         }
     }
 }
+
+/**
+ * The application's (or the Micrometer) [io.github.dornol.idkit.IdGeneratorListener], or the no-op
+ * listener when none or several are defined.
+ */
+internal fun org.springframework.beans.factory.ObjectProvider<io.github.dornol.idkit.IdGeneratorListener>.idKitListener():
+        io.github.dornol.idkit.IdGeneratorListener = getIfUnique { io.github.dornol.idkit.IdGeneratorListener.NOOP }

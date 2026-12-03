@@ -1,6 +1,7 @@
 package io.github.dornol.idkit.spring.boot
 
 import io.github.dornol.idkit.IdGenerator
+import io.github.dornol.idkit.IdGeneratorListener
 import io.github.dornol.idkit.jdbc.JdbcLeaseDialect
 import io.github.dornol.idkit.jdbc.JdbcLeaseFailureListener
 import io.github.dornol.idkit.jdbc.JdbcLeaseMetrics
@@ -13,6 +14,7 @@ import io.github.dornol.idkit.worker.RecoveringLeasedIdGenerator
 import io.github.dornol.idkit.worker.SystemLeaseClock
 import io.github.dornol.idkit.worker.WorkerIdLease
 import org.slf4j.LoggerFactory
+import org.springframework.beans.factory.ObjectProvider
 import org.springframework.boot.autoconfigure.AutoConfiguration
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass
@@ -72,7 +74,6 @@ class JdbcIdKitAutoConfiguration {
             log.error("idkit JDBC worker lease lost: workerId={}, datacenterId={}", workerId, datacenterId, cause)
         },
         metrics = metrics,
-        heartbeatFailureThreshold = properties.heartbeatFailureThreshold,
         clockSkewAllowanceMillis = properties.jdbc.clockSkewAllowance.toMillis(),
         statementTimeoutSeconds = properties.backendOperationTimeout.seconds.coerceAtLeast(1).toInt(),
         heartbeatIntervalMillis = properties.heartbeatInterval?.toMillis(),
@@ -118,8 +119,12 @@ class JdbcIdKitAutoConfiguration {
         @org.springframework.beans.factory.annotation.Qualifier("idKitRecoveryScheduler")
         idKitRecoveryScheduler: ScheduledExecutorService,
         recoveryMetrics: LeaseRecoveryMetrics,
+        listener: ObjectProvider<IdGeneratorListener>,
     ): IdGenerator<Long> {
-        val factory = { acquired: WorkerIdLease -> IdKitGeneratorFactory.create(acquired, properties) }
+        val generatorListener = listener.idKitListener()
+        val factory = { acquired: WorkerIdLease ->
+            IdKitGeneratorFactory.create(acquired, properties, generatorListener)
+        }
         if (!properties.recovery.enabled) return LeasedIdGenerator(factory(lease), lease)
         return RecoveringLeasedIdGenerator(
             initialLease = lease,
@@ -159,22 +164,6 @@ class JdbcIdKitAutoConfiguration {
     private fun ApplicationContext.idKitDataSource(properties: IdKitProperties): DataSource =
         properties.jdbc.dataSourceBeanName?.let { getBean(it, DataSource::class.java) }
             ?: getBean(DataSource::class.java)
-
-    private fun validateHeartbeatInterval(properties: IdKitProperties) {
-        val interval = properties.heartbeatInterval ?: return
-        require(!interval.isZero && !interval.isNegative) {
-            "idkit.heartbeat-interval must be positive"
-        }
-        val intervalMillis = interval.toMillis()
-        require(
-            intervalMillis > 0 &&
-                    runCatching {
-                        Math.multiplyExact(intervalMillis, properties.heartbeatFailureThreshold.toLong())
-                    }.getOrDefault(Long.MAX_VALUE) < properties.leaseTtl.toMillis()
-        ) {
-            "idkit.heartbeat-interval and heartbeat-failure-threshold must detect lease loss before lease-ttl"
-        }
-    }
 
     private fun IdKitProperties.Dialect.toDialect(): JdbcLeaseDialect = when (this) {
         IdKitProperties.Dialect.POSTGRESQL -> JdbcLeaseDialect.POSTGRESQL

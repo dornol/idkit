@@ -7,7 +7,7 @@ import io.github.dornol.idkit.ulid.UlidIdGenerator
 import io.github.dornol.idkit.uuidv7.UuidV7IdGenerator
 import io.github.dornol.idkit.worker.WorkerIdLease
 import io.github.dornol.idkit.worker.LeaseRecoveryStatus
-import org.springframework.boot.actuate.health.HealthIndicator
+import org.springframework.boot.health.contributor.HealthIndicator
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.assertThrows
@@ -95,6 +95,15 @@ class IdKitAutoConfigurationTest {
     }
 
     @Test
+    fun `rejects lease-less generator types before backend acquisition`() {
+        listOf(IdKitProperties.Type.UUID_V7, IdKitProperties.Type.ULID, IdKitProperties.Type.NANOID).forEach { type ->
+            val properties = IdKitProperties().apply { generator.type = type }
+            val ex = assertThrows<IllegalArgumentException> { IdKitGeneratorFactory.validate(properties) }
+            assertTrue(ex.message!!.contains("does not use a worker lease"), ex.message)
+        }
+    }
+
+    @Test
     fun `fixed worker id is optional`() {
         val properties = IdKitProperties().apply {
             workerCount = 4
@@ -107,7 +116,7 @@ class IdKitAutoConfigurationTest {
 
     @Test
     fun `does not replace a user supplied health indicator`() {
-        val custom = HealthIndicator { org.springframework.boot.actuate.health.Health.unknown().build() }
+        val custom = HealthIndicator { org.springframework.boot.health.contributor.Health.unknown().build() }
         ApplicationContextRunner()
             .withConfiguration(AutoConfigurations.of(IdKitHealthAutoConfiguration::class.java))
             .withBean(WorkerIdLease::class.java, Supplier {
@@ -146,7 +155,7 @@ class IdKitAutoConfigurationTest {
             .withBean(LeaseRecoveryStatus::class.java, Supplier { status })
             .withPropertyValues("idkit.health.enabled=true")
             .run { context ->
-                val health = context.getBean(HealthIndicator::class.java).health()
+                val health = context.getBean(HealthIndicator::class.java).health()!!
                 assertEquals("DOWN", health.status.code)
                 assertEquals("worker identity lease recovery is in progress", health.details["reason"])
                 assertEquals(3L, health.details["recoveryAttempts"])

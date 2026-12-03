@@ -11,37 +11,54 @@ version = rootProject.version
 repositories { mavenCentral() }
 
 dependencies {
+    // Compile against the oldest supported Spring Boot 4 line; the BOM aligns Spring Framework,
+    // Jackson 3, Hibernate, and Micrometer with that baseline. Applications bring their own Boot.
+    val boot = platform(libs.springBootDependencies)
     api(project(":"))
+    compileOnly(boot)
     compileOnly(project(":idkit-jdbc"))
     compileOnly(project(":idkit-redis"))
-    compileOnly(libs.springBootAutoconfigure)
-    compileOnly(libs.springBootActuator)
-    compileOnly(libs.springBootConfigurationProcessor)
-    compileOnly(libs.springContext)
-    compileOnly(libs.micrometerCore)
-    annotationProcessor("org.springframework.boot:spring-boot-autoconfigure-processor:${libs.versions.springBoot.get()}")
-    testImplementation(libs.springBootAutoconfigure)
-    testImplementation(libs.springBootActuator)
-    testImplementation("org.springframework.boot:spring-boot-test:${libs.versions.springBoot.get()}")
-    testImplementation(libs.springContext)
+    compileOnly(project(":idkit-jackson"))
+    compileOnly(project(":idkit-hibernate"))
+    compileOnly("tools.jackson.core:jackson-databind")
+    compileOnly("org.springframework.boot:spring-boot-autoconfigure")
+    compileOnly("org.springframework.boot:spring-boot-actuator")
+    compileOnly("org.springframework.boot:spring-boot-health")
+    compileOnly("org.springframework.boot:spring-boot-hibernate")
+    compileOnly("io.micrometer:micrometer-core")
+    annotationProcessor(boot)
+    annotationProcessor("org.springframework.boot:spring-boot-autoconfigure-processor")
+
+    testImplementation(boot)
+    testImplementation("org.springframework.boot:spring-boot-autoconfigure")
+    testImplementation("org.springframework.boot:spring-boot-actuator")
+    testImplementation("org.springframework.boot:spring-boot-health")
+    testImplementation("org.springframework.boot:spring-boot-jackson")
+    testImplementation("org.springframework.boot:spring-boot-hibernate")
+    testImplementation("org.springframework.boot:spring-boot-jdbc")
+    testImplementation("org.springframework.boot:spring-boot-test")
     testImplementation(project(":idkit-jdbc"))
     testImplementation(project(":idkit-redis"))
+    testImplementation(project(":idkit-jackson"))
+    testImplementation(project(":idkit-hibernate"))
+    testImplementation("com.h2database:h2")
+    testImplementation("com.zaxxer:HikariCP")
     testImplementation(libs.testcontainers)
-    testImplementation(libs.postgresql)
+    testImplementation("org.postgresql:postgresql")
     testImplementation(libs.lettuce)
-    testImplementation(libs.micrometerCore)
-    testImplementation(libs.junitSpring)
-    testRuntimeOnly(libs.junitSpringLauncher)
-    testImplementation("org.assertj:assertj-core:3.27.3")
+    testImplementation("io.micrometer:micrometer-core")
+    testImplementation("org.springframework.boot:spring-boot-micrometer-metrics")
+    testImplementation("org.junit.jupiter:junit-jupiter")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+    testImplementation("org.assertj:assertj-core")
 }
 
 kotlin {
-    compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    jvmToolchain(17)
+    @OptIn(org.jetbrains.kotlin.gradle.dsl.abi.ExperimentalAbiValidation::class)
+    abiValidation()
 }
-java {
-    sourceCompatibility = JavaVersion.VERSION_17
-    targetCompatibility = JavaVersion.VERSION_17
-}
+java { toolchain { languageVersion.set(JavaLanguageVersion.of(17)) } }
 tasks.test {
     useJUnitPlatform()
     exclude("**/*IntegrationTest.class")

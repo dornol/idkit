@@ -42,16 +42,18 @@ class IdKitAutoConfigurationSupportTest {
     }
 
     @Test
-    fun `common validation rejects a heartbeat interval that can outlive the ttl`() {
+    fun `common validation rejects a heartbeat interval that is not shorter than the ttl`() {
         val properties = IdKitProperties().apply {
             leaseTtl = Duration.ofSeconds(10)
-            heartbeatInterval = Duration.ofSeconds(5)
-            heartbeatFailureThreshold = 2
+            heartbeatInterval = Duration.ofSeconds(10)
         }
 
         assertThrows<IllegalArgumentException> {
             IdKitAutoConfigurationSupport.validateCommon(properties)
         }
+
+        properties.heartbeatInterval = Duration.ofSeconds(5)
+        IdKitAutoConfigurationSupport.validateCommon(properties)
     }
 
     private fun testLease(workerId: Int): WorkerIdLease = object : WorkerIdLease {

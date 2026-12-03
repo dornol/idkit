@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-**idkit** is a Kotlin/JVM library providing thread-safe ID generators: Snowflake (Long), Flake (configurable Long), UUID v7, ULID, and NanoID. Published to Maven Central as `io.github.dornol:idkit`.
+**idkit** is a Kotlin/JVM library providing thread-safe ID generators: Snowflake (Long), Flake (configurable Long), UUID v7, ULID, NanoID, and TypeID. Published to Maven Central as `io.github.dornol:idkit`.
 
 ## Build Commands
 
@@ -13,15 +13,16 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ./gradlew test           # Run all tests
 ./gradlew test --tests "io.github.dornol.idkit.flake.SnowflakeIdGeneratorTest"  # Run a single test class
 ./gradlew publish        # Publish to Maven Central (requires credentials in ~/.gradle/gradle.properties)
+./gradlew updateKotlinAbi  # Regenerate api/*.api dumps after an intentional public API change (checked by `check`)
 ```
 
 On Windows, use `./gradlew.bat` instead of `./gradlew`.
 
 ## Tech Stack
 
-- **Language:** Kotlin 2.3.10, targeting JVM 11
+- **Language:** Kotlin 2.4.10, targeting JVM 17 (every module uses `jvmToolchain(17)`)
 - **Build:** Gradle with Kotlin DSL
-- **Testing:** JUnit 5
+- **Testing:** JUnit 6
 - **Logging:** SLF4J API
 - **Docs:** Dokka (generates javadocJar for Maven Central)
 - **Publishing:** Vanniktech Maven Publish plugin → Central Publishing Portal
@@ -37,7 +38,24 @@ Each time-ordered generator has a matching parser:
 - `UlidParser` (object) — `timestampOf`, `toBytes`, `fromBytes`, `isValid`. ULID encode/decode helpers live in `UlidCodec.kt` as package-internal top-level functions so the generator and parser share a single implementation.
 - `UuidV7Parser` (object) — `timestampOf` (strict v7 check) and `rawTimestampOf` (no version check).
 
+`TypeIdParser` (object, `IdParser<String, TypeIdComponents>`) implements TypeID spec v0.3. The suffix is the ULID bit layout in lowercase, so it reuses the internal `encodeUlid` / `withDecodedUlid` from `UlidCodec.kt`; `TypeIdGenerator` wraps any `IdGenerator<UUID>` (UUID v7 by default).
+
 NanoID deliberately has no parser: it is pure random and carries no recoverable metadata.
+
+All three parsers expose `minIdAt(instant)` / `maxIdAt(instant)` (slice-granular key-range bounds for time-range queries); the shared `Instant` → epoch-ms conversion lives in `InstantMillis.kt`.
+
+### Integration modules
+
+- `idkit-jackson` — `@JsonStringId` + `IdKitJacksonModule` (Jackson 3, `tools.jackson`). The annotation is resolved by an `AnnotationIntrospector` inserted by the module, so it does nothing without the module. Not service-loaded on purpose: Spring Boot 4 calls `findAndAddModules()` by default, which would bypass `idkit.jackson.enabled=false`.
+- `idkit-hibernate` — `@IdKitGenerated` (`@IdGeneratorType`) backed by `IdKitIdentifierGenerator`. Generators come from the Hibernate settings `idkit.hibernate.generator` / `idkit.hibernate.generators`. Compiled against Hibernate 6.6; the `testHibernate7` task re-runs the same tests on Hibernate 7.x, so only APIs present in both lines may be used (no-arg constructor + `AnnotationBasedGenerator.initialize(annotation, member, context)`).
+- Both are wired into Spring Boot by `IdKitJacksonAutoConfiguration` / `IdKitHibernateAutoConfiguration` in `idkit-spring-boot-autoconfigure`.
+- `idkit-redis` compiles against Lettuce 7.x; `integrationTestOldestLettuce` re-runs its integration tests with Lettuce forced to 6.8 (Boot 4.0's managed version), so stick to Lettuce APIs present in both.
+- Spring Boot support is Boot 4 only. `idkit-spring-boot-autoconfigure` compiles against the `spring-boot-dependencies` BOM (`springBoot` in the version catalog, the oldest supported 4.x line); `samples/spring-boot-consumer` runs on the newest Boot 4 release. Boot 4 classes live in per-feature modules (`spring-boot-health`, `spring-boot-hibernate`, `spring-boot-jackson`, `spring-boot-jdbc`, ...).
+- The compile baselines (`springBoot`, `jackson`, `hibernate` in the version catalog) are held to patch updates in `.github/dependabot.yml`; raise them deliberately, not through Dependabot. Pin the extra verification versions (`hibernate7Version`, `oldestLettuceVersion`) with `resolutionStrategy.eachDependency`, never a `"group:name:$version"` string: Dependabot treats such strings as declarations and rewrites the pin to the version it bumps the main dependency to.
+- `idkit-bom` (`java-platform`) manages every library module. The list of library modules and their
+  JPMS `Automatic-Module-Name`s lives once in the root `build.gradle.kts` (`idkitLibraryModules`); the
+  BOM reads it, and `verifyModuleNames` / `verifyBom` (part of root `check`) fail on a missing module
+  name, a split package, or a BOM that drifts from the list. Add a new published module there.
 
 ### Worker ID assignment
 
@@ -58,16 +76,18 @@ NanoID deliberately has no parser: it is pure random and carries no recoverable 
 ### Key Design Decisions
 
 - Clock regression handling (Flake/Snowflake, since 3.0.0): configurable via `clockRegressionTolerance: Duration` (default 10 ms). Within tolerance the generator pins the internal timestamp to the last-emitted value and absorbs the regression; sequence overflow under a pinned clock borrows one slice ahead. Beyond tolerance — or on any backward movement when tolerance is `Duration.ZERO` — `ClockMovedBackwardsException` is thrown. UUID v7 and ULID hold the previously observed timestamp and increment their internal counter/randomness to preserve monotonicity (no drift cap).
-- Sequence overflow in Flake/Snowflake: in strict mode (`clockRegressionTolerance = ZERO`) the generator busy-spins (`Thread.onSpinWait()`) until the next time slice. In tolerant mode (default) it immediately advances the internal timestamp one slice, bounded by the remaining tolerance budget.
-- UUID v7 uses RFC 9562 §6.2 Method 2: the 12-bit `rand_a` field is a monotonic counter packed with the timestamp into a single `AtomicLong`, updated via CAS.
+- Sequence overflow in Flake/Snowflake: in strict mode (`clockRegressionTolerance = ZERO`) the generator busy-spins (`Thread.onSpinWait()`) until the next time slice. In tolerant mode (default) it immediately advances (borrows) the internal timestamp one slice while the borrowed slice stays within the tolerance budget (measured in real ms). When a slice is wider than the tolerance (`timestampDivisor > tolerance`) it cannot borrow and busy-spins like strict mode, for up to `timestampDivisor + tolerance` ms while holding the monitor; with narrow slices an exhausted budget throws `ClockMovedBackwardsException`.
+- UUID v7 uses RFC 9562 §6.2 Method 1 (fixed-length dedicated counter): the 12-bit `rand_a` field is a monotonic counter packed with the timestamp into a single `AtomicLong`, updated via CAS.
 - ULID follows the spec's monotonic profile: within the same ms the 80-bit randomness is incremented by 1, so the emitted 26-char strings compare lexicographically in generation order.
 
 ## CI/CD
 
-GitHub Actions workflow (`.github/workflows/maven-publish.yml`) triggers on version tags (`*.*.*`), builds with JDK 11 (Temurin), and publishes to Maven Central.
+GitHub Actions workflow (`.github/workflows/maven-publish.yml`) triggers on version tags (`*.*.*`), builds and verifies with JDK 21 (Temurin, Java 17 toolchain), and publishes to Maven Central.
+
+`.github/workflows/test.yml` also has a `native-smoke` job: it builds `samples/spring-boot-consumer` as a GraalVM native image per lease backend (`-PnativeBackend=jdbc|redis`; Spring AOT freezes conditions at build time) and runs `NativeSmokeRunner` against PostgreSQL/Redis services. idkit ships no native hints because none are needed; if a change adds reflection or resources, this job is what catches it.
 
 ## Code Conventions
 
 - Source language is Kotlin; comments and documentation are in English.
 - Test method names use Kotlin backtick syntax with descriptive English phrases (e.g., `` `ids are strictly increasing and positive` ``).
-- Package structure: `io.github.dornol.idkit` with sub-packages `flake`, `uuidv7`, `ulid`, `nanoid`, `worker`, and `testing`.
+- Package structure: `io.github.dornol.idkit` with sub-packages `flake`, `uuidv7`, `ulid`, `nanoid`, `typeid`, `validation`, `worker`, and `testing` (plus `jackson`, `hibernate`, `jdbc`, `redis`, `spring.boot` in their modules).

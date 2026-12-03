@@ -88,10 +88,11 @@ class ValidationTest {
     }
 
     @Test
-    fun `ValidUlid rejects lowercase input (idkit is case-sensitive)`() {
+    fun `ValidUlid accepts lowercase input (ULID decoding is case-insensitive)`() {
         val lower = UlidIdGenerator().nextId().lowercase()
-        val violations = validator.validate(UlidHolder(lower))
-        assertEquals(1, violations.size)
+        assertEquals(0, validator.validate(UlidHolder(lower)).size)
+        // An excluded letter is still a violation in lowercase.
+        assertEquals(1, validator.validate(UlidHolder(lower.dropLast(1) + "u")).size)
     }
 
     @Test

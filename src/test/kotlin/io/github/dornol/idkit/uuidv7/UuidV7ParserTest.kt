@@ -146,6 +146,23 @@ class UuidV7ParserTest {
     }
 
     @Test
+    fun `isValid text rejects non-canonical forms that UUID fromString would accept`() {
+        // Each of these parses via UUID.fromString on the JDK, yielding a v7/variant-2 UUID.
+        assertFalse(UuidV7Parser.isValid("0-0-7000-8000-0"), "short segments")
+        assertFalse(UuidV7Parser.isValid("+0-0-7000-8000-0"), "signed segment")
+        assertFalse(UuidV7Parser.isValid("{00000000-0000-7000-8000-000000000000}"), "braces")
+        assertFalse(UuidV7Parser.isValid("00000000-0000-7000-8000-00000000000g"), "non-hex digit")
+        assertFalse(UuidV7Parser.isValid("00000000+0000-7000-8000-000000000000"), "wrong separator")
+    }
+
+    @Test
+    fun `isValid text accepts canonical v7 in either case`() {
+        val canonical = "018f3b1c-2d4e-7abc-8def-0123456789ab"
+        assertTrue(UuidV7Parser.isValid(canonical))
+        assertTrue(UuidV7Parser.isValid(canonical.uppercase()))
+    }
+
+    @Test
     fun `isValid text rejects well-formed but non-v7`() {
         val v4 = UUID.randomUUID().toString()
         assertEquals(4, UUID.fromString(v4).version())

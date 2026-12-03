@@ -17,7 +17,6 @@ class IdKitProperties {
     var datacenterId: Int = 0
     var owner: String = defaultOwner()
     var leaseTtl: Duration = Duration.ofSeconds(30)
-    var heartbeatFailureThreshold: Int = 1
     /** Optional heartbeat interval; defaults to one-third of the lease TTL. */
     var heartbeatInterval: Duration? = null
     /** Random delay before startup lease acquisition; disabled by default. */
@@ -30,12 +29,16 @@ class IdKitProperties {
     var generator: Generator = Generator()
     var jdbc: Jdbc = Jdbc()
     var redis: Redis = Redis()
+    var jackson: Jackson = Jackson()
 
     enum class Backend { JDBC, REDIS }
 
     class Metrics {
         var enabled: Boolean = true
         var prefix: String = "idkit.lease"
+
+        /** Name prefix of the generator event meters (clock regressions, sequence overflows, ...). */
+        var generatorPrefix: String = "idkit.generator"
     }
 
     class Recovery {
@@ -81,6 +84,11 @@ class IdKitProperties {
     class Redis {
         var uri: String = "redis://localhost:6379"
         var keyPrefix: String = "idkit:worker"
+    }
+
+    class Jackson {
+        /** Write every `Long` as a JSON string, not only `@JsonStringId` properties. */
+        var allLongsAsStrings: Boolean = false
     }
 
     enum class Dialect { POSTGRESQL, MYSQL, MARIADB, MSSQL, ORACLE }

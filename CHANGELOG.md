@@ -7,7 +7,144 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-No unreleased changes.
+### Changed
+
+- **Breaking:** every module now requires **Java 17** or newer (Java 17 bytecode); the core,
+  `idkit-jdbc`, `idkit-redis`, and `idkit-hibernate` previously targeted Java 11. Applications still
+  on Java 11 should stay on 3.x.
+- **Breaking:** the Spring Boot modules (`idkit-spring-boot-autoconfigure`, the starters) require
+  **Spring Boot 4.0+** (Spring Framework 7, Java 17) and no longer support Spring Boot 3. They are
+  compiled against Boot 4.0 and verified with 4.2. `idkitHealthIndicator` is now a
+  `org.springframework.boot.health.contributor.HealthIndicator` (Boot 4's health module). The core,
+  JDBC, Redis, and Hibernate modules do not depend on Spring.
+- `idkit-redis` is now verified against Lettuce 6.8 (the version Spring Boot 4.0 manages) in
+  addition to the 7.x line it is compiled against, so Boot 4.0 applications whose dependency
+  management pins Lettuce 6.8 are covered.
+- **Breaking:** `WorkerIdSource` helpers default to `bits = 5` (`WorkerIdSource.DEFAULT_BITS`),
+  the worker-id width of `SnowflakeIdGenerator`, instead of 10. Default results now fit a default
+  Snowflake generator; pass `bits = 10` (or your layout's `workerIdBits`) to keep the old range.
+  Note that hash-based ids (`hash`, `fromHostname`, `fromNetworkInterface`) are not unique: with 32
+  values two hosts share a worker id with >50% probability at about 7 hosts. Prefer a distributed
+  lease, `fromPodOrdinal`, or an explicit `fromEnv` value beyond tiny fleets.
+- **Behavior change:** `WorkerIdSource.fromPodOrdinal` returns `null` outside Kubernetes (no
+  `KUBERNETES_SERVICE_HOST`), so hosts such as `ip-10-0-1-245` fall back instead of being parsed as
+  an ordinal. Inside Kubernetes an ordinal that does not fit in `bits` still throws.
+- **Behavior change:** Redis and JDBC leases are invalidated on the *first* heartbeat that
+  proves ownership was lost (key/row now held by another owner). Previously a failure threshold
+  of 2 kept emitting ids for one more heartbeat while another process could already own the
+  worker id.
+- **Behavior change:** `WorkerIdSource.parseOrdinal` / `fromPodOrdinal` throw
+  `IllegalArgumentException` when the StatefulSet ordinal does not fit in `bits`, instead of
+  masking it onto another pod's worker id.
+- **Behavior change:** ULID decoding (`UlidParser`, `@ValidUlid`) is case-insensitive as the ULID
+  spec requires; lowercase and mixed-case strings are accepted. `I`, `L`, `O`, `U` remain invalid
+  and encoding still emits uppercase. Validation does not normalize: store
+  `UlidParser.canonicalize(value)` so case variants do not become distinct keys or mis-sort.
+- **Behavior change:** the `idkit` actuator endpoint adds a `generators` list; its `generator`
+  field is `null` when the context defines more than one `IdGenerator` bean (previously startup
+  failed in that case).
+- `JdbcWorkerIdLeaseStore.acquireAny` gains `initializeSchema` (default `true`) to skip DDL when
+  the schema is managed by migrations. The table DDL runs at most once per store, while missing
+  worker rows are re-inserted on every attempt so rows removed at runtime are healed.
+- The core artifact depends on `kotlin-stdlib` instead of the empty, deprecated
+  `kotlin-stdlib-jdk8` relocation artifact.
+- Spring Boot: `idkit.backend` combined with a lease-less `idkit.generator.type` (UUID_V7, ULID,
+  NANOID) now fails validation with a clear message.
+
+### Added
+
+- The Spring Boot integration (JDBC and Redis leases, `idkit-hibernate`, `idkit-jackson`, metrics)
+  is verified in a GraalVM native image in CI; it needs no extra reachability metadata.
+- Spring Boot: generators created by idkit (Snowflake/Flake with a lease backend, UUID v7, ULID)
+  publish their edge events to Micrometer as `idkit.generator.clock.regressions`,
+  `idkit.generator.clock.regression.drift`, `idkit.generator.sequence.overflows`, and
+  `idkit.generator.counter.borrows`, tagged with the generator `type`
+  (`IdKitGeneratorMetricsAutoConfiguration`, `MicrometerIdGeneratorListener`). The prefix is
+  `idkit.metrics.generator-prefix`; `idkit.metrics.enabled=false` turns it off, and an application
+  `IdGeneratorListener` bean replaces it (and is also passed to the generators without Micrometer).
+- New artifact `io.github.dornol:idkit-bom`: import it as a platform (Gradle) or with
+  `<scope>import</scope>` (Maven) and declare the idkit modules without versions, so all of them
+  stay on the same release.
+- Every jar declares a stable JPMS `Automatic-Module-Name` (`io.github.dornol.idkit`,
+  `io.github.dornol.idkit.jdbc`, `io.github.dornol.idkit.redis`, `io.github.dornol.idkit.jackson`,
+  `io.github.dornol.idkit.hibernate`, `io.github.dornol.idkit.spring.boot.autoconfigure`,
+  `io.github.dornol.idkit.spring.boot.starter.jdbc`, `io.github.dornol.idkit.spring.boot.starter.redis`).
+  Previously the module name was derived from the jar file name. The build verifies the names and
+  that no package is split across jars.
+- `RecoveringLeasedIdGenerator.create(...)` overload exposing `recoveryScheduler`,
+  `recoveryRetryJitterMillis`, and `recoveryMaxRetryDelayMillis` to Java callers.
+- `UlidParser.canonicalize(ulid)` returns the canonical uppercase form of a valid ULID.
+- TypeID support (`io.github.dornol.idkit.typeid`, spec v0.3): `TypeIdGenerator("user")` emits
+  `user_01h455vb4pex5vsknk084sn02q`-style ids backed by UUID v7 (or any `IdGenerator<UUID>`), and
+  `TypeIdParser` encodes, validates, and decodes them (`prefixOf`, `uuidOf`, `timestampOf`,
+  `minIdAt` / `maxIdAt`). Also `IdKitGenerators.typeId(prefix)`.
+- `UlidParser.toUuid(ulid)` / `UlidParser.fromUuid(uuid)` convert losslessly between a ULID and a
+  `java.util.UUID` holding the same 128 bits, for storing ULIDs in native `uuid` columns
+  (PostgreSQL's unsigned byte order keeps ULID order).
+- `FlakeIdParser`, `UlidParser`, and `UuidV7Parser` gain `minIdAt(instant)` / `maxIdAt(instant)`,
+  the smallest and largest id of the time slice containing an instant, for turning a time range
+  into a primary-key range (`WHERE id >= minIdAt(from) AND id < minIdAt(to)`).
+- New module `idkit-jackson`: `@JsonStringId` writes `Long` ids (and `long[]`, collections, map
+  values of `Long`) as JSON strings so JavaScript clients keep every digit, and reads them back
+  from strings or numbers with strict validation. `IdKitJacksonModule(allLongsAsStrings = true)`
+  applies this to every `Long`. Targets Jackson 3 (`tools.jackson`). Registered automatically by
+  Spring Boot (`idkit.jackson.enabled`, `idkit.jackson.all-longs-as-strings`); deliberately not
+  service-loaded, so `findAndAddModules()` does not override `idkit.jackson.enabled=false`.
+- New module `idkit-hibernate`: `@IdKitGenerated` / `@IdKitGenerated("name")` assigns entity ids
+  from shared idkit generators, configured through the `idkit.hibernate.generator(s)` Hibernate
+  settings (`IdKitHibernate.settings(...)`). Spring Boot exposes the `IdGenerator` beans
+  automatically (`idkit.hibernate.enabled`). Supports Hibernate 6.6 and 7.x.
+
+### Removed
+
+- **Breaking:** the `heartbeatFailureThreshold` constructor parameter of
+  `JdbcWorkerIdLeaseStore` / `RedisWorkerIdLeaseStore` and the Spring Boot property
+  `idkit.heartbeat-failure-threshold`. With ownership loss failing closed immediately and
+  transient errors bounded by the local lease deadline, it no longer had any effect. Remove it
+  from constructor calls; a leftover Spring property is ignored by binding and flagged by IDE
+  metadata. To tolerate more transient renewal failures, shorten `heartbeatIntervalMillis` /
+  `idkit.heartbeat-interval`, which now only needs to be shorter than the lease TTL.
+
+### Fixed
+
+- Spring Boot: the JDBC/Redis lease and recovery metrics were never registered with the
+  `MeterRegistry` that Spring Boot auto-configures, because the idkit metrics auto-configurations
+  were evaluated before Boot's metrics auto-configurations. They now run after them.
+- Spring Boot JDBC/Redis lease Micrometer meters were registered under the literal name
+  `${properties.metrics.prefix}...` instead of the configured prefix.
+- Redis leases derived their local deadline from the response time, overestimating ownership by
+  the round-trip latency; the deadline is now anchored to the request time.
+- `RecoveringLeasedIdGenerator`: a failure while releasing the expired lease no longer closes the
+  freshly acquired replacement, and throwing metrics callbacks or unexpected errors can no longer
+  stop the recovery loop permanently.
+- `RecoveringLeasedIdGenerator` keeps one generator per `(workerId, datacenterId)` and reuses it
+  whenever that identity is acquired again (including A → B → A), instead of building a fresh
+  one that could re-emit ids from a window where the old generator ran ahead of the wall clock.
+  `generatorFactory` is now called at most once per identity.
+- A throwing `JdbcLeaseMetrics` / `RedisLeaseMetrics` sink can no longer cancel the lease
+  heartbeat (letting the lease lapse, or delaying detection of an ownership loss until the local
+  deadline) or make lease acquisition fail.
+- Flake/Snowflake with `timestampDivisor > 1` measured clock drift as whole slices: a 1 ms
+  regression across a slice boundary was treated as a full slice and threw, and sequence
+  overflow threw instead of waiting when a slice was wider than `clockRegressionTolerance`.
+- The `idkit` actuator endpoint now reports the lease selected by recovery and no longer fails
+  startup when the application defines several `IdGenerator` beans.
+- `UuidV7Parser.isValid(CharSequence)` / `@ValidUuidV7` reject non-canonical strings such as
+  `0-0-7000-8000-0` that `UUID.fromString` accepts.
+- JDBC helpers restore the connection's auto-commit mode before returning it to the pool, and a
+  failed lease construction no longer counts as two acquisition failures.
+- `RedisFencedScriptExecutor` advances the fencing token when the operation script returns early,
+  while `return false` / `return 0` still aborts without consuming the token (as before).
+- `UlidIdGenerator` rejects clocks outside the 48-bit range instead of emitting a wrapped
+  timestamp; `FlakeIdParser.timestampOf` rejects ids whose timestamp overflows.
+- `JdbcFencedOperationExecutor` no longer surfaces raw constraint or deadlock errors when callers
+  race on a new resource (unique violations from `MERGE` on SQL Server/Oracle, deadlocks on
+  MySQL/MariaDB): the token advance is retried, while a failure after the side effect started is
+  never retried. Only genuine races are retried — unique violations, deadlocks, and serialization
+  failures — not NOT NULL, CHECK, or foreign-key violations.
+- Redis fencing (`RedisFencingTokenValidator`, `RedisFencedScriptExecutor`) compares tokens
+  exactly; Lua's double-based `tonumber` treated tokens above 2^53 as equal. A corrupted stored
+  token now raises a script error.
 
 ## [3.2.2] - 2026-08-14
 

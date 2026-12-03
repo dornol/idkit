@@ -15,6 +15,7 @@ repositories {
 dependencies {
     api(project(":"))
     api(libs.lettuce)
+    implementation(libs.slf4jApi)
     compileOnly(libs.micrometerCore)
     testImplementation(platform(libs.junitBom))
     testImplementation(libs.junitJupiter)
@@ -24,12 +25,14 @@ dependencies {
 }
 
 kotlin {
-    jvmToolchain(11)
+    jvmToolchain(17)
+    @OptIn(org.jetbrains.kotlin.gradle.dsl.abi.ExperimentalAbiValidation::class)
+    abiValidation()
 }
 
 java {
     toolchain {
-        languageVersion.set(JavaLanguageVersion.of(11))
+        languageVersion.set(JavaLanguageVersion.of(17))
     }
 }
 
@@ -48,14 +51,45 @@ val integrationTest by tasks.registering(Test::class) {
     shouldRunAfter(tasks.test)
 }
 
-tasks.named("check") { dependsOn(integrationTest) }
+/**
+ * Oldest Lettuce line verified: the one Spring Boot 4.0 manages (`lettuce.version` in its BOM).
+ * Pinned through `eachDependency` rather than a `group:name:version` string so Dependabot does not
+ * rewrite it to the version it bumps the compile dependency to.
+ */
+val oldestLettuceVersion = "6.8.2.RELEASE"
+
+// Re-run the integration tests with Lettuce forced down to the oldest supported line, so an
+// application whose dependency management pins Lettuce 6.8 (Spring Boot 4.0) is verified too.
+val oldestLettuceTestRuntime by configurations.creating {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+    extendsFrom(configurations.testImplementation.get(), configurations.testRuntimeOnly.get())
+    resolutionStrategy.eachDependency {
+        if (requested.group == "io.lettuce" && requested.name == "lettuce-core") useVersion(oldestLettuceVersion)
+    }
+}
+
+val integrationTestOldestLettuce by tasks.registering(Test::class) {
+    description = "Runs the Redis integration tests against Lettuce $oldestLettuceVersion."
+    group = "verification"
+    useJUnitPlatform()
+    include("**/*IntegrationTest.class")
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().output + sourceSets.main.get().output + oldestLettuceTestRuntime
+    systemProperty("idkit.expectedLettuceVersion", oldestLettuceVersion)
+    shouldRunAfter(integrationTest)
+}
+
+tasks.named("check") { dependsOn(integrationTest, integrationTestOldestLettuce) }
 
 tasks.withType<org.gradle.testing.jacoco.tasks.JacocoReport>().configureEach {
+    executionData(layout.buildDirectory.file("jacoco/integrationTestOldestLettuce.exec"))
     executionData(layout.buildDirectory.file("jacoco/integrationTest.exec"))
 }
 tasks.withType<org.gradle.testing.jacoco.tasks.JacocoCoverageVerification>().configureEach {
-    dependsOn(integrationTest)
+    dependsOn(integrationTest, integrationTestOldestLettuce)
     executionData(layout.buildDirectory.file("jacoco/integrationTest.exec"))
+    executionData(layout.buildDirectory.file("jacoco/integrationTestOldestLettuce.exec"))
 }
 
 signing {

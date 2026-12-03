@@ -8,15 +8,17 @@ Provided generators:
 - **UUID v7** (`java.util.UUID`) — RFC 9562 §6.2 Method 1 implementation with intra-millisecond monotonicity.
 - **ULID** (`String`, 26 chars) — Crockford Base32 encoded, lexicographically sortable, monotonic within a millisecond.
 - **NanoID** (`String`, 21 chars by default) — compact, URL-safe, cryptographically random. Not time-ordered — fills the "opaque public id" slot.
+- **TypeID** (`String`, e.g. `user_01h455vb4pex5vsknk084sn02q`) — [TypeID spec](https://github.com/jetify-com/typeid) v0.3: a type prefix plus a UUID v7 in lowercase Base32.
 - **JDBC / Redis worker leases** (optional modules) — automatic worker ID reservation with TTL,
   heartbeat, recovery, namespaces, and fencing tokens.
 
 ## Project info
 
-- Language / runtime: Kotlin on JVM (Java 11 bytecode target)
+- Language / runtime: Kotlin on JVM; every module requires **Java 17+** (Java 17 bytecode)
 - Build JDK: 17 or newer; CI verifies JDK 17, 21, and 25
+- Spring Boot integration: Spring Boot 4.0+ (Spring Framework 7); `idkit-jackson` needs Jackson 3
 - Kotlin: 2.4.10, Gradle Kotlin DSL
-- Tests: JUnit 5
+- Tests: JUnit 6
 - Coordinates: `io.github.dornol:idkit:3.2.2`
 
 > **Upgrading from 2.x?** 3.0.0 changes the default clock-regression response
@@ -106,6 +108,59 @@ Maven:
 </dependency>
 ```
 
+### Aligning several modules with the BOM
+
+When you use more than one idkit module (for example the JDBC starter plus `idkit-jackson` and
+`idkit-hibernate`), import `idkit-bom` once and leave the module versions out, so every idkit
+artifact stays on the same release:
+
+```kotlin
+dependencies {
+    implementation(platform("io.github.dornol:idkit-bom:<version>"))
+    implementation("io.github.dornol:idkit-spring-boot-starter-jdbc")
+    implementation("io.github.dornol:idkit-jackson")
+    implementation("io.github.dornol:idkit-hibernate")
+}
+```
+
+```xml
+<dependencyManagement>
+  <dependencies>
+    <dependency>
+      <groupId>io.github.dornol</groupId>
+      <artifactId>idkit-bom</artifactId>
+      <version><!-- version --></version>
+      <type>pom</type>
+      <scope>import</scope>
+    </dependency>
+  </dependencies>
+</dependencyManagement>
+```
+
+The BOM only manages idkit's own modules; third-party versions (Jackson, Hibernate, Lettuce,
+Spring) stay under your build's or Spring Boot's dependency management.
+
+### Java modules (JPMS)
+
+Every idkit jar is an automatic module with a stable `Automatic-Module-Name`:
+
+| Artifact | Module name |
+|---|---|
+| `idkit` | `io.github.dornol.idkit` |
+| `idkit-jdbc` | `io.github.dornol.idkit.jdbc` |
+| `idkit-redis` | `io.github.dornol.idkit.redis` |
+| `idkit-jackson` | `io.github.dornol.idkit.jackson` |
+| `idkit-hibernate` | `io.github.dornol.idkit.hibernate` |
+| `idkit-spring-boot-autoconfigure` | `io.github.dornol.idkit.spring.boot.autoconfigure` |
+| `idkit-spring-boot-starter-jdbc` | `io.github.dornol.idkit.spring.boot.starter.jdbc` |
+| `idkit-spring-boot-starter-redis` | `io.github.dornol.idkit.spring.boot.starter.redis` |
+
+```java
+module com.example.app {
+    requires io.github.dornol.idkit;
+}
+```
+
 ### Which generator should I use?
 
 | Need | Recommended generator |
@@ -114,6 +169,7 @@ Maven:
 | Standard UUID representation with time ordering | UUID v7 |
 | String IDs with lexicographic time ordering | ULID |
 | Short opaque public IDs | NanoID |
+| Public API IDs that name their entity type, time-ordered | TypeID |
 | Worker IDs shared across application instances | JDBC/Redis lease module |
 
 Use the local generators when each process can generate independently. Add a lease backend when
@@ -159,7 +215,6 @@ idkit:
   # heartbeat-interval: 5s
   # Optional random delay before startup acquisition, useful for large fleets.
   startup-jitter: 0s
-  heartbeat-failure-threshold: 1
   acquisition-attempts: 3
   acquisition-retry-delay: 1s
   recovery:
@@ -170,6 +225,7 @@ idkit:
   metrics:
     enabled: true
     prefix: idkit.lease
+    generator-prefix: idkit.generator
   health:
     enabled: true
   generator:
@@ -197,7 +253,8 @@ application has the required DDL permissions. If the application has multiple JD
 set `idkit.jdbc.data-source-bean-name` to the bean dedicated to lease storage. The Redis starter
 creates an IDKit-specific client and connection from `idkit.redis.uri` even when the application
 already has its own Redis client, so the lease store can run on a separate Redis instance or
-cluster. `snowflake`
+cluster. The Redis module works with Lettuce 6.8 (Spring Boot 4.0's managed version) and 7.x.
+`snowflake`
 keeps the standard 41/5/5 layout, while `flake` applies the configured timestamp, datacenter,
 worker, and sequence bit layout across the 64-bit ID. When Spring Boot Actuator is present,
 `idkitHealthIndicator` reports the lease state; when Micrometer is present, lease lifecycle
@@ -206,16 +263,32 @@ disabled with `idkit.health.enabled: false` or `idkit.metrics.enabled: false`.
 Automatic recovery adds `idkit.lease.recovery.attempted`, `.succeeded`, `.failed`, and `.active`
 metrics when enabled.
 
+The Spring Boot integration works in GraalVM native images without extra hints; CI builds the
+consumer sample as a native image for both lease backends (see
+[`samples/spring-boot-consumer`](samples/spring-boot-consumer/README.md)). As with any Spring AOT
+build, properties that select auto-configurations (`idkit.backend`, `idkit.generator.type`, the
+`*.enabled` switches) are fixed when the image is built. With `idkit-redis` on Java 25, add
+`-H:+SharedArenaSupport` to the native build arguments: Lettuce's Netty frees direct buffers through
+shared memory arenas, and some GraalVM releases otherwise hang on shutdown (see the sample's
+`build.gradle.kts`).
+
+Generators that idkit creates (Snowflake/Flake with a lease backend, UUID v7, ULID) also report
+their [edge events](#edge-event-listener) to Micrometer, tagged `type=<idkit.generator.type>`:
+`idkit.generator.clock.regressions`, `idkit.generator.clock.regression.drift` (milliseconds),
+`idkit.generator.sequence.overflows`, and `idkit.generator.counter.borrows`. Rename them with
+`idkit.metrics.generator-prefix`. Define your own `IdGeneratorListener` bean to replace the Micrometer
+listener; `MicrometerIdGeneratorListener` can also be used directly outside auto-configuration.
+
 Set `idkit.jdbc.validate-schema: true` when migrations create the table. This checks the fencing
 column and expected worker rows without executing DDL. For migration tooling, call
 `JdbcWorkerIdLeaseStore.migrationSql(workerCount, datacenterId)` to obtain dialect-specific
 statements for review and application by Flyway, Liquibase, or an equivalent process.
 
-`heartbeat-failure-threshold` controls how many consecutive renewal failures are tolerated before
-the lease is invalidated. It accepts `1` or `2`; the default `1` fails closed immediately. This
-limit keeps the built-in heartbeat schedule from allowing the lease TTL to expire first.
-`heartbeat-interval` can override the default `lease-ttl / 3`. It must be short enough that
-`heartbeat-interval * heartbeat-failure-threshold < lease-ttl`; otherwise startup is rejected.
+A heartbeat that proves the lease now belongs to someone else invalidates it immediately.
+Transient backend errors are tolerated until the last confirmed local deadline, so the number of
+renewal attempts that fit within the TTL is what determines resilience: `heartbeat-interval`
+overrides the default `lease-ttl / 3` and must be shorter than `lease-ttl`, otherwise startup is
+rejected. Shorten it to tolerate more consecutive transient failures.
 By default both backends renew at roughly one-third of the configured TTL; a successful renewal
 resets the backend lease to the full TTL. If the scheduler is paused or the backend is unreachable until the
 known local deadline, the lease is invalidated locally and ID generation stops.
@@ -260,12 +333,14 @@ Build and test locally:
 ./gradlew test      # macOS / Linux
 ```
 
-The published library targets Java 11. Building with JDK 17 or newer is recommended;
-Kotlin 2.4.10 also supports running the build on JDK 25.
+All published modules target Java 17. The build uses a Java 17 toolchain (downloaded
+automatically if missing) and runs on JDK 17 or newer, including JDK 25.
 
-Public API compatibility is checked automatically during `check` via Kotlin ABI validation.
-When an intentional public API change is made, review it and update the reference dump with
-`./gradlew updateKotlinAbi`.
+Public API compatibility is checked automatically during `check` via Kotlin ABI validation for
+the core, `idkit-jdbc`, `idkit-redis`, `idkit-jackson`, `idkit-hibernate`, and
+`idkit-spring-boot-autoconfigure` modules (reference
+dumps live in each module's `api/` directory). When an intentional public API change is made,
+review it and update the reference dumps with `./gradlew updateKotlinAbi`.
 
 ## Usage
 
@@ -418,6 +493,31 @@ idkit:
     uuid-v7-counter-mode: RANDOM # default: MONOTONIC
 ```
 
+### 6) TypeID (`String`)
+
+```kotlin
+import io.github.dornol.idkit.typeid.TypeIdGenerator
+import io.github.dornol.idkit.typeid.TypeIdParser
+
+val users = TypeIdGenerator("user")
+val id = users.nextId()                  // "user_01h455vb4pex5vsknk084sn02q"
+
+TypeIdParser.prefixOf(id)                // "user"
+TypeIdParser.uuidOf(id)                  // java.util.UUID (v7)
+TypeIdParser.timestampOf(id)             // Instant of the UUID v7
+TypeIdParser.isValid(id)                 // never throws
+TypeIdParser.encode("user", uuid)        // any UUID, e.g. one already stored in the database
+TypeIdParser.minIdAt("user", from)       // time-range bounds, like the other parsers
+```
+
+Follows [TypeID spec](https://github.com/jetify-com/typeid) v0.3: the prefix is up to 63 characters
+of `a-z` and `_`, starting and ending with a letter (an empty prefix gives a bare 26-character
+suffix); the suffix is the UUID in lowercase Crockford Base32 and must be lowercase. Ids with the
+same prefix sort lexicographically in creation order. A common pattern is to store the UUID in a
+`uuid` column (`TypeIdParser.uuidOf`) and expose the TypeID in the API (`TypeIdParser.encode`).
+Pass any `IdGenerator<UUID>` as the second constructor argument to change the UUID source. From Java:
+`IdKitGenerators.typeId("user")`.
+
 ## Parsers
 
 Each time-ordered generator has a matching parser that recovers the embedded metadata — useful for log correlation, incident triage, and debugging.
@@ -433,6 +533,37 @@ parts.randomBits // 62-bit rand_b field
 
 For Java callers, the common Snowflake configuration is also available through
 `SnowflakeIdGenerator.create(workerId, datacenterId)`.
+
+### Time-range queries
+
+Time-ordered ids double as a creation-time index. `minIdAt` / `maxIdAt` turn an `Instant` into the
+smallest and largest id any generator with that layout can emit in the containing millisecond (or
+time slice), so "rows created in this window" becomes a primary-key range scan:
+
+```kotlin
+val parser = FlakeIdParser.of(snowflake)            // same layout, divisor, and epoch
+val from = Instant.parse("2026-12-01T00:00:00Z")
+val to = Instant.parse("2026-12-02T00:00:00Z")
+
+// half-open [from, to)
+jdbc.query("SELECT * FROM orders WHERE id >= ? AND id < ?", parser.minIdAt(from), parser.minIdAt(to))
+// inclusive [from, to]
+jdbc.query("SELECT * FROM orders WHERE id BETWEEN ? AND ?", parser.minIdAt(from), parser.maxIdAt(to))
+
+UlidParser.minIdAt(from)     // "01JE..." + "0000000000000000"
+UuidV7Parser.maxIdAt(to)     // xxxxxxxx-xxxx-7fff-bfff-ffffffffffff
+```
+
+- Bounds are slice-granular: with `timestampDivisor > 1` the whole slice containing the instant is
+  included. Sub-millisecond precision is truncated.
+- Ids carry the generator's internal timestamp, which can run slightly ahead of the wall clock
+  (a borrowed Snowflake slice, or a clock regression absorbed by any generator), so an id created
+  just before a bound may land just after it.
+- ULID bounds compare correctly against the canonical uppercase form under a binary collation.
+  UUID v7 bounds assume byte-order comparison (PostgreSQL `uuid`, `BINARY(16)`); SQL Server's
+  `uniqueidentifier` sorts differently.
+- Instants before the layout's epoch or beyond its last representable timestamp throw
+  `IllegalArgumentException`.
 
 ### Distributed worker identity
 
@@ -485,7 +616,7 @@ try {
 
 If a heartbeat fails because the backend connection is temporarily unavailable, the last
 confirmed local TTL remains usable; ID generation stops when that deadline expires. A definitive
-ownership-loss response still follows the configured failure threshold. Once the lease is
+ownership-loss response invalidates the lease immediately. Once the lease is
 invalidated, `LeasedIdGenerator` refuses subsequent ID requests. Applications should treat that
 exception as a process health failure and obtain a new lease after recovery.
 
@@ -601,7 +732,17 @@ UlidParser.timestampOf(ulid)    // Instant
 UlidParser.toBytes(ulid)        // 16-byte big-endian binary form
 UlidParser.fromBytes(bytes16)   // re-encode binary back to the 26-char string
 UlidParser.isValid(ulid)        // cheap pre-check; never throws
+UlidParser.toUuid(ulid)         // java.util.UUID with the same 128 bits
+UlidParser.fromUuid(uuid)       // back to the canonical 26-char string
 ```
+
+`toUuid` / `fromUuid` let you keep ULIDs in a native `uuid` column (16 bytes instead of a
+26-character string) and show them as ULIDs at the edges. The result is a 128-bit container, not
+an RFC 9562 UUID (its version/variant bits hold ULID randomness). PostgreSQL compares `uuid` values
+as unsigned bytes, so the column keeps ULID order and `toUuid(UlidParser.minIdAt(from))` works as a
+range bound; `UUID.compareTo` (signed) and SQL Server `uniqueidentifier` do not preserve that order.
+A UUID v7 passed to `fromUuid` keeps its timestamp, since both formats start with the same 48-bit
+millisecond field.
 
 ### UUID v7
 
@@ -623,7 +764,7 @@ import io.github.dornol.idkit.worker.WorkerIdSource
 import io.github.dornol.idkit.flake.SnowflakeIdGenerator
 
 // Kubernetes StatefulSet: hostname like "api-server-3" → ordinal 3
-val workerId = WorkerIdSource.fromPodOrdinal(bits = 5)
+val workerId = WorkerIdSource.fromPodOrdinal() // 5 bits by default, matching Snowflake
     ?: WorkerIdSource.fromEnv("WORKER_ID")
 
 val gen = SnowflakeIdGenerator(
@@ -634,9 +775,22 @@ val gen = SnowflakeIdGenerator(
 
 Available strategies:
 - `hash(value, bits)` / `fromHostname(bits)` — stable `String.hashCode` of any identifier
-- `parseOrdinal(hostname, bits)` / `fromPodOrdinal(bits)` — Kubernetes StatefulSet ordinal
+- `parseOrdinal(hostname, bits)` / `fromPodOrdinal(bits)` — Kubernetes StatefulSet ordinal (throws if the ordinal does not fit in `bits` instead of masking it into a collision)
 - `fromEnv(name, env)` — explicit environment variable
 - `fromNetworkInterface(bits)` — derived from the first non-loopback MAC address
+
+`bits` defaults to `WorkerIdSource.DEFAULT_BITS` (5), the Snowflake worker-id width, so default
+results fit `SnowflakeIdGenerator` directly. Pass your layout's `workerIdBits` for custom Flake
+generators.
+
+`fromPodOrdinal()` returns `null` outside Kubernetes, so the fallback chain above also works on
+hosts whose names merely end in digits (for example EC2's `ip-10-0-1-245`). Inside Kubernetes an
+ordinal that does not fit in `bits` throws rather than colliding with another pod.
+
+Hash-based strategies (`hash`, `fromHostname`, `fromNetworkInterface`) are **not unique**: with the
+default 32 values, two hosts share a worker id with more than 50% probability at around 7 hosts.
+Use them only for very small fleets; otherwise prefer a distributed lease, `fromPodOrdinal`, or an
+explicitly assigned `fromEnv` value.
 
 The pure functions (`hash`, `parseOrdinal`, `fromEnv(..., env = ...)`) take their source as an argument, so deterministic tests can exercise the exact same logic without touching the JVM's environment.
 
@@ -695,7 +849,7 @@ Companion factories: `testSnowflakeIdGenerator`, `testFlakeIdGenerator`, `testUl
 
 Install an optional `IdGeneratorListener` to observe rare, operationally-significant events. The default is `IdGeneratorListener.NOOP`, so generators with no listener pay zero cost.
 
-idkit intentionally does **not** take a dependency on Micrometer / OpenTelemetry / any metrics facade. Wire your own in ~5 lines:
+The core module intentionally does **not** take a dependency on Micrometer / OpenTelemetry / any metrics facade (Spring Boot users get Micrometer meters automatically, see [Spring Boot](#spring-boot)). Wire your own in ~5 lines:
 
 ```kotlin
 import io.github.dornol.idkit.IdGeneratorListener
@@ -755,6 +909,81 @@ data class CreateOrderRequest(
 - `@ValidUuidV7` — checks the value is a UUID (or UUID string) with `version() == 7`.
 - `null` is accepted by both; compose with `@NotNull` if you need to reject it.
 
+## JSON: Long ids for JavaScript clients (`idkit-jackson`)
+
+Snowflake ids exceed `2^53 - 1`, the largest integer a JavaScript number holds exactly, so a browser
+reading `{"id": 1846082910928265217}` gets `1846082910928265200`. The Jackson module writes
+annotated ids as strings and reads them back from strings or numbers:
+
+```kotlin
+dependencies {
+    implementation("io.github.dornol:idkit-jackson:<version>")
+}
+```
+
+```kotlin
+class OrderDto(
+    @field:JsonStringId val id: Long,              // "1846082910928265217"
+    @field:JsonStringId val relatedIds: List<Long>, // ["1846...", "1846..."]
+    val quantity: Long,                             // 3 (unchanged)
+)
+
+val mapper = JsonMapper.builder().addModule(IdKitJacksonModule()).build()
+```
+
+- Works on `Long`/`long`, `long[]`, and collections, object arrays, or map values of `Long`.
+  Annotating any other type fails when Jackson builds the serializer.
+- Reading accepts a JSON integer or a canonical decimal string (`"123"`, `"-5"`) even when scalar
+  coercion is disabled, and rejects floats, blanks, `+`, leading zeros, and out-of-range values.
+- `IdKitJacksonModule(allLongsAsStrings = true)` applies the same representation to every `Long`.
+- With Spring Boot it is registered automatically; set `idkit.jackson.all-longs-as-strings: true`
+  for the global mode or `idkit.jackson.enabled: false` to opt out. Elsewhere add it explicitly:
+  it is intentionally not picked up by `findAndAddModules()`, which Spring Boot 4 calls by default
+  and which would otherwise override `idkit.jackson.enabled: false`.
+- Targets Jackson 3 (`tools.jackson`, Java 17).
+
+## JPA / Hibernate identifiers (`idkit-hibernate`)
+
+`@IdKitGenerated` fills an entity id from an idkit generator on `persist`, sharing the
+application's generator (and worker lease) instead of creating one per entity:
+
+```kotlin
+dependencies {
+    implementation("io.github.dornol:idkit-hibernate:<version>")
+}
+```
+
+```kotlin
+@Entity
+class Order {
+    @Id @IdKitGenerated
+    var id: Long? = null
+}
+
+@Entity
+class Invoice {
+    @Id @IdKitGenerated("invoiceIds")   // a named generator
+    var id: Long? = null
+}
+```
+
+With Spring Boot nothing else is needed: the unique (or `@Primary`) `IdGenerator` bean is the
+default, and every `IdGenerator` bean is selectable by bean name. Without Spring, pass the
+generators as Hibernate settings:
+
+```kotlin
+StandardServiceRegistryBuilder()
+    .applySettings(IdKitHibernate.settings(snowflake, mapOf("invoiceIds" to invoiceIds)))
+```
+
+- The id type must match the generator: `Long`/`long` for Snowflake/Flake, `UUID` for UUID v7,
+  `String` for ULID/NanoID. Mismatches and unknown names fail when the `SessionFactory` starts
+  (generically typed wrappers such as `RecoveringLeasedIdGenerator` are checked on insert).
+- A generator that fails closed (lost lease) aborts the insert with
+  `IdentifierGenerationException`, keeping the original exception as its cause.
+- Supports Hibernate 6.6 and 7.x (Spring Boot 4 uses 7.x); `hibernate-core` is not pulled in
+  transitively. `idkit.hibernate.enabled: false` disables the Spring integration.
+
 ## Behavior and caveats
 
 ### Thread safety
@@ -795,7 +1024,7 @@ The `timestampBits` field of Flake/Snowflake has a finite range. Once exceeded, 
 
 ## Tests
 
-JUnit 5 test files:
+JUnit 6 test files:
 - `src/test/kotlin/io/github/dornol/idkit/flake/SnowflakeIdGeneratorTest.kt`
 - `src/test/kotlin/io/github/dornol/idkit/flake/FlakeIdGeneratorTest.kt`
 - `src/test/kotlin/io/github/dornol/idkit/uuidv7/UuidV7IdGeneratorTest.kt`

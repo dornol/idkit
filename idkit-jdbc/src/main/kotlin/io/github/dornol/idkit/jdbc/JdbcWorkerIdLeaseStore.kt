@@ -8,6 +8,7 @@ import javax.sql.DataSource
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ScheduledExecutorService
+import org.slf4j.LoggerFactory
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -24,13 +25,30 @@ class JdbcWorkerIdLeaseStore(
     private val failureListener: JdbcLeaseFailureListener = JdbcLeaseFailureListener { _, _, _ -> },
     private val metrics: JdbcLeaseMetrics = NoopJdbcLeaseMetrics,
     private val clock: LeaseClock = SystemLeaseClock,
-    private val heartbeatFailureThreshold: Int = 1,
     private val clockSkewAllowanceMillis: Long = 1_000L,
     private val statementTimeoutSeconds: Int = 5,
     private val heartbeatIntervalMillis: Long? = null,
 ) : WorkerIdLeaseStore, AutoCloseable {
 
+    private val log = LoggerFactory.getLogger(JdbcWorkerIdLeaseStore::class.java)
+
+    /**
+     * Metrics are observability only: a throwing sink must never change lease behavior. In
+     * particular it must not escape the heartbeat task, because `scheduleAtFixedRate` silently
+     * cancels a task after its first uncaught exception and the lease would then lapse.
+     */
+    private inline fun recordMetric(block: () -> Unit) {
+        try {
+            block()
+        } catch (failure: Exception) {
+            log.warn("idkit lease metrics callback failed; ignoring", failure)
+        }
+    }
+
     private val activeLeases = ConcurrentHashMap.newKeySet<JdbcWorkerIdLease>()
+    /** Set once [acquireAny] has run the table DDL; guarded by [schemaLock]. */
+    @Volatile private var tableCreated = false
+    private val schemaLock = Any()
     private val closed = AtomicBoolean(false)
     /** Prevents a wall-clock rollback from extending a locally held lease. */
     private val effectiveClock = object : LeaseClock {
@@ -40,9 +58,6 @@ class JdbcWorkerIdLeaseStore(
 
     init {
         requireSimpleSqlIdentifier(tableName)
-        require(heartbeatFailureThreshold in 1..2) {
-            "heartbeatFailureThreshold must be between 1 and 2 so the lease fails before TTL expiry"
-        }
         require(clockSkewAllowanceMillis >= 0) { "clockSkewAllowanceMillis must be >= 0" }
         require(statementTimeoutSeconds >= 0) { "statementTimeoutSeconds must be >= 0" }
         require(heartbeatIntervalMillis == null || heartbeatIntervalMillis > 0) {
@@ -104,6 +119,12 @@ class JdbcWorkerIdLeaseStore(
         ensureOpen()
         require(workerCount > 0) { "workerCount must be > 0" }
         require(datacenterId >= 0) { "datacenterId must be >= 0" }
+        createTableIfMissing()
+        insertMissingWorkerRows(workerCount, datacenterId)
+    }
+
+    /** DDL: creates the lease table and the fencing column when absent. Idempotent. */
+    private fun createTableIfMissing() {
         dataSource.connection.use { connection ->
             val createSql = if (dialect === JdbcLeaseDialect.MSSQL || dialect === JdbcLeaseDialect.ORACLE) {
                 dialect.createTableSql.format(tableName, tableName, "${tableName}_pk")
@@ -120,8 +141,13 @@ class JdbcWorkerIdLeaseStore(
                     }
                 }
             }
-            connection.autoCommit = false
-            try {
+        }
+    }
+
+    /** DML only: inserts any missing worker rows for the slot range. Idempotent and cheap. */
+    private fun insertMissingWorkerRows(workerCount: Int, datacenterId: Int) {
+        dataSource.connection.use { connection ->
+            connection.inManualTransaction {
                 connection.prepareLeaseStatement(dialect.insertIfAbsentSql(tableName)).use { statement ->
                     for (workerId in 0 until workerCount) {
                         statement.setInt(1, datacenterId)
@@ -131,9 +157,6 @@ class JdbcWorkerIdLeaseStore(
                     statement.executeBatch()
                 }
                 connection.commit()
-            } catch (ex: Exception) {
-                connection.rollback()
-                throw ex
             }
         }
     }
@@ -177,73 +200,88 @@ class JdbcWorkerIdLeaseStore(
         val token = "$owner:${UUID.randomUUID()}"
         val now = effectiveClock.millis()
         val until = Math.addExact(now, ttlMillis)
-        dataSource.connection.use { connection ->
-            connection.autoCommit = false
-            try {
-                var currentFencingToken = 0L
-                val available = connection.prepareLeaseStatement(
-                    "SELECT owner_token, lease_until, fencing_token FROM ${dialect.fromTableSql(tableName)} " +
-                            "WHERE datacenter_id = ? AND worker_id = ? ${dialect.lockSuffix}"
-                ).use { statement ->
-                    statement.setInt(1, datacenterId); statement.setInt(2, workerId)
-                    statement.executeQuery().use { result ->
-                        if (!result.next()) false
-                        else {
-                            currentFencingToken = result.getLong(3).let { if (result.wasNull()) 0L else it }
-                            result.getString(1) == null ||
-                                    (result.getLong(2) < runCatching {
-                                        Math.subtractExact(now, clockSkewAllowanceMillis)
-                                    }.getOrDefault(Long.MIN_VALUE) && !result.wasNull())
+        // Phase 1: claim the row inside one short transaction. Returns null when it is taken.
+        val newFencingToken: Long? = try {
+            dataSource.connection.use { connection ->
+                connection.inManualTransaction {
+                    var currentFencingToken = 0L
+                    val available = connection.prepareLeaseStatement(
+                        "SELECT owner_token, lease_until, fencing_token FROM ${dialect.fromTableSql(tableName)} " +
+                                "WHERE datacenter_id = ? AND worker_id = ? ${dialect.lockSuffix}"
+                    ).use { statement ->
+                        statement.setInt(1, datacenterId); statement.setInt(2, workerId)
+                        statement.executeQuery().use { result ->
+                            if (!result.next()) false
+                            else {
+                                currentFencingToken = result.getLong(3).let { if (result.wasNull()) 0L else it }
+                                result.getString(1) == null ||
+                                        (result.getLong(2) < runCatching {
+                                            Math.subtractExact(now, clockSkewAllowanceMillis)
+                                        }.getOrDefault(Long.MIN_VALUE) && !result.wasNull())
+                            }
                         }
                     }
-                }
-                if (!available) { connection.rollback(); metrics.acquisitionFailed(); return null }
-                val newFencingToken = Math.addExact(currentFencingToken, 1L)
-                connection.prepareLeaseStatement(
-                    "UPDATE $tableName SET owner_token = ?, lease_until = ?, fencing_token = ? " +
-                            "WHERE datacenter_id = ? AND worker_id = ?"
-                ).use { statement ->
-                    statement.setString(1, token); statement.setLong(2, until); statement.setLong(3, newFencingToken)
-                    statement.setInt(4, datacenterId); statement.setInt(5, workerId)
-                    statement.executeUpdate()
-                }
-                connection.commit()
-                return try {
-                    JdbcWorkerIdLease(
-                        workerId,
-                        datacenterId,
-                        token,
-                        newFencingToken,
-                        ttlMillis,
-                        until,
-                        heartbeatPeriod(ttlMillis),
-                    ).also {
-                        activeLeases += it
-                        metrics.acquired()
-                        metrics.activeLeases(activeLeases.size)
+                    if (!available) {
+                        connection.rollback()
+                        null
+                    } else {
+                        val next = Math.addExact(currentFencingToken, 1L)
+                        connection.prepareLeaseStatement(
+                            "UPDATE $tableName SET owner_token = ?, lease_until = ?, fencing_token = ? " +
+                                    "WHERE datacenter_id = ? AND worker_id = ?"
+                        ).use { statement ->
+                            statement.setString(1, token); statement.setLong(2, until); statement.setLong(3, next)
+                            statement.setInt(4, datacenterId); statement.setInt(5, workerId)
+                            statement.executeUpdate()
+                        }
+                        connection.commit()
+                        next
                     }
-                } catch (failure: RuntimeException) {
-                    runCatching { releaseAcquiredLease(workerId, datacenterId, token) }
-                        .onFailure(failure::addSuppressed)
-                    metrics.acquisitionFailed()
-                    throw failure
                 }
-            } catch (ex: Exception) {
-                metrics.acquisitionFailed()
-                connection.rollback(); throw ex
             }
+        } catch (ex: Exception) {
+            recordMetric { metrics.acquisitionFailed() }
+            throw ex
+        }
+        if (newFencingToken == null) {
+            recordMetric { metrics.acquisitionFailed() }
+            return null
+        }
+
+        // Phase 2: the row is committed; build the local lease (starts the heartbeat). If that
+        // fails, release the row so the slot is not blocked until the TTL elapses.
+        return try {
+            JdbcWorkerIdLease(
+                workerId,
+                datacenterId,
+                token,
+                newFencingToken,
+                ttlMillis,
+                until,
+                heartbeatPeriod(ttlMillis),
+            ).also {
+                activeLeases += it
+                recordMetric { metrics.acquired() }
+                recordMetric { metrics.activeLeases(activeLeases.size) }
+            }
+        } catch (failure: RuntimeException) {
+            runCatching { releaseAcquiredLease(workerId, datacenterId, token) }
+                .onFailure(failure::addSuppressed)
+            recordMetric { metrics.acquisitionFailed() }
+            throw failure
         }
     }
 
     private fun heartbeatPeriod(ttlMillis: Long): Long {
         val period = heartbeatIntervalMillis ?: (ttlMillis / 3).coerceAtLeast(1L)
-        require(runCatching { Math.multiplyExact(period, heartbeatFailureThreshold.toLong()) }
-            .getOrDefault(Long.MAX_VALUE) < ttlMillis) {
-            "heartbeat interval and failure threshold must detect lease loss before TTL expiry"
+        require(period < ttlMillis) {
+            "heartbeat interval ($period ms) must be shorter than the lease TTL ($ttlMillis ms)"
         }
         return period
     }
 
+    /** Binary-compatible overload kept for callers compiled against earlier versions. */
+    @Deprecated("Use the overload with initializeSchema", level = DeprecationLevel.HIDDEN)
     fun acquireAny(
         workerCount: Int,
         datacenterId: Int = 0,
@@ -251,14 +289,42 @@ class JdbcWorkerIdLeaseStore(
         ttlMillis: Long = 30_000L,
         acquisitionAttempts: Int = 1,
         acquisitionRetryDelayMillis: Long = 0L,
+    ): WorkerIdLease = acquireAny(
+        workerCount = workerCount,
+        datacenterId = datacenterId,
+        owner = owner,
+        ttlMillis = ttlMillis,
+        acquisitionAttempts = acquisitionAttempts,
+        acquisitionRetryDelayMillis = acquisitionRetryDelayMillis,
+        initializeSchema = true,
+    )
+
+    /**
+     * Acquires the first available worker id in `0 until workerCount`.
+     *
+     * @param initializeSchema when `true` (default, the historical behavior) the lease table and
+     *   worker rows are created if missing. The table DDL runs at most once per store instance;
+     *   missing worker rows are re-inserted (DML only) on every attempt, so rows removed at runtime
+     *   are healed. Pass `false` when the schema is managed by migrations and the application's
+     *   database account has no DDL privileges; combine with [validateSchema] if desired.
+     */
+    fun acquireAny(
+        workerCount: Int,
+        datacenterId: Int = 0,
+        owner: String,
+        ttlMillis: Long = 30_000L,
+        acquisitionAttempts: Int = 1,
+        acquisitionRetryDelayMillis: Long = 0L,
+        initializeSchema: Boolean = true,
     ): WorkerIdLease {
         ensureOpen()
+        require(workerCount > 0) { "workerCount must be > 0" }
         require(acquisitionAttempts > 0) { "acquisitionAttempts must be > 0" }
         require(acquisitionRetryDelayMillis >= 0) { "acquisitionRetryDelayMillis must be >= 0" }
         var lastFailure: Throwable? = null
         repeat(acquisitionAttempts) { attempt ->
             try {
-                initialize(workerCount, datacenterId)
+                if (initializeSchema) ensureSchemaInitialized(workerCount, datacenterId)
                 for (workerId in 0 until workerCount) {
                     tryAcquire(workerId, datacenterId, owner, ttlMillis)?.let { return it }
                 }
@@ -272,6 +338,24 @@ class JdbcWorkerIdLeaseStore(
                     "datacenterId=$datacenterId, workerCount=$workerCount",
             lastFailure,
         )
+    }
+
+    /**
+     * Runs the table DDL at most once per store (concurrent callers wait for it), then re-inserts
+     * missing worker rows on *every* call. The row step is plain DML, so rows removed while the
+     * application runs (a truncate, a recreated table) are healed on the next acquisition or
+     * recovery attempt instead of leaving every later attempt without a row to claim.
+     */
+    private fun ensureSchemaInitialized(workerCount: Int, datacenterId: Int) {
+        if (!tableCreated) {
+            synchronized(schemaLock) {
+                if (!tableCreated) {
+                    createTableIfMissing()
+                    tableCreated = true
+                }
+            }
+        }
+        insertMissingWorkerRows(workerCount, datacenterId)
     }
 
     private fun sleepBeforeAcquisitionRetry(delayMillis: Long) {
@@ -311,7 +395,6 @@ class JdbcWorkerIdLeaseStore(
         heartbeatPeriodMillis: Long,
     ) : WorkerIdLease {
         private val valid = AtomicBoolean(true)
-        private val heartbeatFailures = java.util.concurrent.atomic.AtomicInteger()
         @Volatile private var leaseUntilMillis = initialLeaseUntilMillis
         private val heartbeat = scheduler.scheduleAtFixedRate(
             { renew() },
@@ -339,19 +422,19 @@ class JdbcWorkerIdLeaseStore(
                     ).use { statement ->
                         statement.setLong(1, until); statement.setInt(2, datacenterId); statement.setInt(3, workerId); statement.setString(4, token)
                         if (statement.executeUpdate() != 1) {
-                            metrics.heartbeatFailed()
-                            if (heartbeatFailures.incrementAndGet() >= heartbeatFailureThreshold) {
-                                invalidate(IllegalStateException("JDBC worker lease was lost"))
-                            }
+                            // No row matched our owner token: another process took the slot (or
+                            // the row was removed). Ownership loss is definitive, so fail closed
+                            // immediately.
+                            recordMetric { metrics.heartbeatFailed() }
+                            invalidate(IllegalStateException("JDBC worker lease was lost"))
                         } else {
                             leaseUntilMillis = until
-                            heartbeatFailures.set(0)
-                            metrics.heartbeatSucceeded()
+                            recordMetric { metrics.heartbeatSucceeded() }
                         }
                     }
                 }
             } catch (failure: Exception) {
-                metrics.heartbeatFailed()
+                recordMetric { metrics.heartbeatFailed() }
                 // A connection exception does not prove that ownership was lost. Keep the lease
                 // usable until the last confirmed local deadline; isValid (and this heartbeat
                 // loop) will fail closed once that deadline has elapsed.
@@ -363,15 +446,15 @@ class JdbcWorkerIdLeaseStore(
             if (valid.getAndSet(false)) {
                 runCatching { failureListener.onFailure(workerId, datacenterId, cause) }
                 activeLeases.remove(this)
-                metrics.activeLeases(activeLeases.size)
+                recordMetric { metrics.activeLeases(activeLeases.size) }
             }
         }
 
         override fun close() {
             if (!valid.getAndSet(false)) {
                 heartbeat.cancel(false)
-                if (activeLeases.remove(this)) metrics.released()
-                metrics.activeLeases(activeLeases.size)
+                if (activeLeases.remove(this)) recordMetric { metrics.released() }
+                recordMetric { metrics.activeLeases(activeLeases.size) }
                 return
             }
             heartbeat.cancel(false)
@@ -383,8 +466,8 @@ class JdbcWorkerIdLeaseStore(
                 }
             }
             activeLeases.remove(this)
-            metrics.released()
-            metrics.activeLeases(activeLeases.size)
+            recordMetric { metrics.released() }
+            recordMetric { metrics.activeLeases(activeLeases.size) }
         }
     }
 

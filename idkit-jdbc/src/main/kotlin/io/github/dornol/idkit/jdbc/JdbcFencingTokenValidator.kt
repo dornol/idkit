@@ -1,7 +1,6 @@
 package io.github.dornol.idkit.jdbc
 
 import io.github.dornol.idkit.worker.FencingTokenValidator
-import java.sql.SQLException
 import javax.sql.DataSource
 
 /** Durable fencing validator backed by an atomic, dialect-specific upsert. */
@@ -34,7 +33,9 @@ class JdbcFencingTokenValidator(
     override fun accept(resource: String, fencingToken: Long): Boolean {
         requireResource(resource)
         require(fencingToken > 0) { "fencingToken must be > 0" }
-        return acceptWithConflictRetry {
+        // accept() has no side effect besides the token row itself, so the whole attempt can be
+        // re-run after losing a race (concurrent first insert, deadlock).
+        return retryOnConflict {
             acceptOnce(resource, fencingToken)
         }
     }
@@ -54,25 +55,6 @@ class JdbcFencingTokenValidator(
         }
     }
 
-    private fun acceptWithConflictRetry(operation: () -> Boolean): Boolean {
-        var lastFailure: SQLException? = null
-        repeat(MAX_CONFLICT_RETRIES) { attempt ->
-            try {
-                return operation()
-            } catch (failure: SQLException) {
-                if (!isRetryableConflict(failure) || attempt == MAX_CONFLICT_RETRIES - 1) throw failure
-                lastFailure = failure
-                Thread.sleep(5L * (attempt + 1))
-            }
-        }
-        throw lastFailure ?: IllegalStateException("fencing token operation did not complete")
-    }
-
-    private fun isRetryableConflict(failure: SQLException): Boolean {
-        val state = failure.sqlState.orEmpty()
-        return state.startsWith("23") || state.startsWith("40") || failure.errorCode in RETRYABLE_VENDOR_CODES
-    }
-
     /**
      * MySQL-compatible drivers do not agree on affected-row counts for a no-op duplicate-key
      * update.  Use insert-ignore followed by a locked conditional update so equal tokens are
@@ -80,8 +62,7 @@ class JdbcFencingTokenValidator(
      */
     private fun acceptMySql(resource: String, fencingToken: Long): Boolean =
         dataSource.connection.use { connection ->
-            connection.autoCommit = false
-            try {
+            connection.inManualTransaction {
                 val inserted = connection.prepareStatement(
                     "INSERT IGNORE INTO $tableName (resource_key, fencing_token) VALUES (?, ?)",
                 ).use { statement ->
@@ -119,17 +100,10 @@ class JdbcFencingTokenValidator(
                     connection.rollback()
                     false
                 }
-            } catch (failure: Exception) {
-                connection.rollback()
-                throw failure
             }
         }
 
     private fun requireResource(resource: String) { require(resource.isNotBlank()) { "resource must not be blank" } }
     private fun requireIdentifier(value: String) { requireSimpleSqlIdentifier(value) }
 
-    private companion object {
-        private const val MAX_CONFLICT_RETRIES = 8
-        private val RETRYABLE_VENDOR_CODES = setOf(1, 60, 1205, 1213)
-    }
 }

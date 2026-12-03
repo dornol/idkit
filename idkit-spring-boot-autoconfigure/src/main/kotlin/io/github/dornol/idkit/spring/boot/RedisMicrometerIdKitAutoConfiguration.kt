@@ -12,7 +12,15 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.context.annotation.Bean
 
-@AutoConfiguration(before = [RedisIdKitAutoConfiguration::class])
+@AutoConfiguration(
+    before = [RedisIdKitAutoConfiguration::class],
+    // Evaluated after Spring Boot has created its MeterRegistry; otherwise @ConditionalOnBean fails.
+    afterName = [
+        "org.springframework.boot.micrometer.metrics.autoconfigure.MetricsAutoConfiguration",
+        "org.springframework.boot.micrometer.metrics.autoconfigure.CompositeMeterRegistryAutoConfiguration",
+        "org.springframework.boot.micrometer.metrics.autoconfigure.export.simple.SimpleMetricsExportAutoConfiguration",
+    ],
+)
 @ConditionalOnClass(MeterRegistry::class)
 @ConditionalOnBean(MeterRegistry::class)
 @ConditionalOnProperty(prefix = "idkit", name = ["backend"], havingValue = "redis")
@@ -23,7 +31,7 @@ class RedisMicrometerIdKitAutoConfiguration {
         registry: MeterRegistry,
         properties: IdKitProperties,
     ): RedisLeaseMetrics = if (properties.metrics.enabled) {
-        MicrometerRedisLeaseMetrics(registry, "\${properties.metrics.prefix}.redis.lease")
+        MicrometerRedisLeaseMetrics(registry, "${properties.metrics.prefix}.redis.lease")
     } else {
         NoopRedisLeaseMetrics
     }

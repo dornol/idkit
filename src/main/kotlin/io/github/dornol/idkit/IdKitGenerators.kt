@@ -3,6 +3,7 @@ package io.github.dornol.idkit
 import io.github.dornol.idkit.flake.FlakeIdGenerator
 import io.github.dornol.idkit.flake.SnowflakeIdGenerator
 import io.github.dornol.idkit.nanoid.NanoIdGenerator
+import io.github.dornol.idkit.typeid.TypeIdGenerator
 import io.github.dornol.idkit.ulid.UlidIdGenerator
 import io.github.dornol.idkit.uuidv7.UuidV7IdGenerator
 import io.github.dornol.idkit.uuidv7.UuidV7CounterMode
@@ -33,6 +34,10 @@ object IdKitGenerators {
     /** Creates a NanoID generator with a custom size and alphabet. */
     @JvmStatic
     fun nanoId(size: Int, alphabet: String): NanoIdGenerator = NanoIdGenerator(size, alphabet)
+
+    /** Creates a TypeID generator (`<prefix>_<UUID v7 in base32>`) for [prefix]. */
+    @JvmStatic
+    fun typeId(prefix: String): TypeIdGenerator = TypeIdGenerator(prefix)
 
     @JvmStatic
     fun snowflake(workerId: Int, datacenterId: Int): SnowflakeIdGenerator =

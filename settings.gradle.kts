@@ -9,6 +9,9 @@ plugins {
 rootProject.name = "idkit"
 include(":idkit-redis")
 include(":idkit-jdbc")
+include(":idkit-jackson")
+include(":idkit-hibernate")
 include(":idkit-spring-boot-autoconfigure")
 include(":idkit-spring-boot-starter-jdbc")
 include(":idkit-spring-boot-starter-redis")
+include(":idkit-bom")
