@@ -120,3 +120,10 @@ internal object IdKitAutoConfigurationSupport {
         }
     }
 }
+
+/**
+ * The application's (or the Micrometer) [io.github.dornol.idkit.IdGeneratorListener], or the no-op
+ * listener when none or several are defined.
+ */
+internal fun org.springframework.beans.factory.ObjectProvider<io.github.dornol.idkit.IdGeneratorListener>.idKitListener():
+        io.github.dornol.idkit.IdGeneratorListener = getIfUnique { io.github.dornol.idkit.IdGeneratorListener.NOOP }

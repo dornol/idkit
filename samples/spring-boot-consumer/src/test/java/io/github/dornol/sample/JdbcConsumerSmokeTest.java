@@ -2,6 +2,7 @@ package io.github.dornol.sample;
 
 import io.github.dornol.idkit.IdGenerator;
 import io.github.dornol.idkit.flake.FlakeIdParser;
+import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.persistence.EntityManagerFactory;
 import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.Test;
@@ -51,6 +52,17 @@ class JdbcConsumerSmokeTest {
 
     @Autowired
     private JsonMapper jsonMapper;
+
+    @Autowired
+    private MeterRegistry meterRegistry;
+
+    @Test
+    void leaseMetricsAreRegisteredWithBootsMeterRegistry() {
+        assertTrue(meterRegistry.find("idkit.lease.jdbc.lease.acquired").counter() != null,
+            "JDBC lease metrics must reach Spring Boot's MeterRegistry");
+        assertTrue(meterRegistry.find("idkit.generator.clock.regressions").tag("type", "flake").counter() != null,
+            "generator event metrics must reach Spring Boot's MeterRegistry");
+    }
 
     @Test
     void injectsAndGeneratesLongId() {

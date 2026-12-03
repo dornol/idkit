@@ -1,6 +1,7 @@
 package io.github.dornol.idkit.spring.boot
 
 import io.github.dornol.idkit.IdGenerator
+import io.github.dornol.idkit.IdGeneratorListener
 import io.github.dornol.idkit.redis.NoopRedisLeaseMetrics
 import io.github.dornol.idkit.redis.RedisLeaseFailureListener
 import io.github.dornol.idkit.redis.RedisLeaseMetrics
@@ -13,6 +14,7 @@ import io.github.dornol.idkit.worker.WorkerIdLease
 import io.lettuce.core.RedisClient
 import io.lettuce.core.api.StatefulRedisConnection
 import org.slf4j.LoggerFactory
+import org.springframework.beans.factory.ObjectProvider
 import org.springframework.boot.autoconfigure.AutoConfiguration
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
@@ -109,8 +111,12 @@ class RedisIdKitAutoConfiguration {
         @org.springframework.beans.factory.annotation.Qualifier("idKitRecoveryScheduler")
         idKitRecoveryScheduler: ScheduledExecutorService,
         recoveryMetrics: LeaseRecoveryMetrics,
+        listener: ObjectProvider<IdGeneratorListener>,
     ): IdGenerator<Long> {
-        val factory = { acquired: WorkerIdLease -> IdKitGeneratorFactory.create(acquired, properties) }
+        val generatorListener = listener.idKitListener()
+        val factory = { acquired: WorkerIdLease ->
+            IdKitGeneratorFactory.create(acquired, properties, generatorListener)
+        }
         if (!properties.recovery.enabled) return LeasedIdGenerator(factory(lease), lease)
         return RecoveringLeasedIdGenerator(
             initialLease = lease,

@@ -8,6 +8,11 @@ public final class io/github/dornol/idkit/spring/boot/IdKitEndpointAutoConfigura
 	public final fun idKitEndpoint (Lorg/springframework/beans/factory/ObjectProvider;Lorg/springframework/beans/factory/ObjectProvider;Lorg/springframework/beans/factory/ObjectProvider;)Lio/github/dornol/idkit/spring/boot/IdKitEndpoint;
 }
 
+public final class io/github/dornol/idkit/spring/boot/IdKitGeneratorMetricsAutoConfiguration {
+	public fun <init> ()V
+	public final fun idKitGeneratorListener (Lio/micrometer/core/instrument/MeterRegistry;Lio/github/dornol/idkit/spring/boot/IdKitProperties;)Lio/github/dornol/idkit/IdGeneratorListener;
+}
+
 public final class io/github/dornol/idkit/spring/boot/IdKitHealthAutoConfiguration {
 	public fun <init> ()V
 	public final fun idKitHealthIndicator (Lio/github/dornol/idkit/worker/WorkerIdLease;Lorg/springframework/beans/factory/ObjectProvider;)Lorg/springframework/boot/health/contributor/HealthIndicator;
@@ -135,8 +140,10 @@ public final class io/github/dornol/idkit/spring/boot/IdKitProperties$Jdbc {
 public final class io/github/dornol/idkit/spring/boot/IdKitProperties$Metrics {
 	public fun <init> ()V
 	public final fun getEnabled ()Z
+	public final fun getGeneratorPrefix ()Ljava/lang/String;
 	public final fun getPrefix ()Ljava/lang/String;
 	public final fun setEnabled (Z)V
+	public final fun setGeneratorPrefix (Ljava/lang/String;)V
 	public final fun setPrefix (Ljava/lang/String;)V
 }
 
@@ -173,7 +180,7 @@ public final class io/github/dornol/idkit/spring/boot/IdKitProperties$Type : jav
 
 public final class io/github/dornol/idkit/spring/boot/JdbcIdKitAutoConfiguration {
 	public fun <init> ()V
-	public final fun idGenerator (Lio/github/dornol/idkit/worker/WorkerIdLease;Lio/github/dornol/idkit/spring/boot/IdKitProperties;Lio/github/dornol/idkit/jdbc/JdbcWorkerIdLeaseStore;Ljava/util/concurrent/ScheduledExecutorService;Ljava/util/concurrent/ScheduledExecutorService;Lio/github/dornol/idkit/worker/LeaseRecoveryMetrics;)Lio/github/dornol/idkit/IdGenerator;
+	public final fun idGenerator (Lio/github/dornol/idkit/worker/WorkerIdLease;Lio/github/dornol/idkit/spring/boot/IdKitProperties;Lio/github/dornol/idkit/jdbc/JdbcWorkerIdLeaseStore;Ljava/util/concurrent/ScheduledExecutorService;Ljava/util/concurrent/ScheduledExecutorService;Lio/github/dornol/idkit/worker/LeaseRecoveryMetrics;Lorg/springframework/beans/factory/ObjectProvider;)Lio/github/dornol/idkit/IdGenerator;
 	public final fun idKitRecoveryScheduler ()Ljava/util/concurrent/ScheduledExecutorService;
 	public final fun idKitScheduler ()Ljava/util/concurrent/ScheduledExecutorService;
 	public final fun idKitWorkerIdLease (Lio/github/dornol/idkit/jdbc/JdbcWorkerIdLeaseStore;Lio/github/dornol/idkit/spring/boot/IdKitProperties;)Lio/github/dornol/idkit/worker/WorkerIdLease;
@@ -191,8 +198,18 @@ public final class io/github/dornol/idkit/spring/boot/JdbcMicrometerIdKitAutoCon
 public final class io/github/dornol/idkit/spring/boot/LocalIdKitAutoConfiguration {
 	public fun <init> ()V
 	public final fun nanoIdGenerator (Lio/github/dornol/idkit/spring/boot/IdKitProperties;)Lio/github/dornol/idkit/IdGenerator;
-	public final fun ulidIdGenerator ()Lio/github/dornol/idkit/IdGenerator;
-	public final fun uuidV7IdGenerator (Lio/github/dornol/idkit/spring/boot/IdKitProperties;)Lio/github/dornol/idkit/IdGenerator;
+	public final fun ulidIdGenerator (Lorg/springframework/beans/factory/ObjectProvider;)Lio/github/dornol/idkit/IdGenerator;
+	public final fun uuidV7IdGenerator (Lio/github/dornol/idkit/spring/boot/IdKitProperties;Lorg/springframework/beans/factory/ObjectProvider;)Lio/github/dornol/idkit/IdGenerator;
+}
+
+public final class io/github/dornol/idkit/spring/boot/MicrometerIdGeneratorListener : io/github/dornol/idkit/IdGeneratorListener {
+	public fun <init> (Lio/micrometer/core/instrument/MeterRegistry;)V
+	public fun <init> (Lio/micrometer/core/instrument/MeterRegistry;Ljava/lang/String;)V
+	public fun <init> (Lio/micrometer/core/instrument/MeterRegistry;Ljava/lang/String;Lio/micrometer/core/instrument/Tags;)V
+	public synthetic fun <init> (Lio/micrometer/core/instrument/MeterRegistry;Ljava/lang/String;Lio/micrometer/core/instrument/Tags;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun onClockRegression (J)V
+	public fun onCounterBorrow ()V
+	public fun onSequenceOverflow ()V
 }
 
 public final class io/github/dornol/idkit/spring/boot/MicrometerLeaseRecoveryMetrics : io/github/dornol/idkit/worker/LeaseRecoveryMetrics {
@@ -206,7 +223,7 @@ public final class io/github/dornol/idkit/spring/boot/MicrometerLeaseRecoveryMet
 
 public final class io/github/dornol/idkit/spring/boot/RedisIdKitAutoConfiguration {
 	public fun <init> ()V
-	public final fun idGenerator (Lio/github/dornol/idkit/worker/WorkerIdLease;Lio/github/dornol/idkit/spring/boot/IdKitProperties;Lio/github/dornol/idkit/redis/RedisWorkerIdLeaseStore;Ljava/util/concurrent/ScheduledExecutorService;Ljava/util/concurrent/ScheduledExecutorService;Lio/github/dornol/idkit/worker/LeaseRecoveryMetrics;)Lio/github/dornol/idkit/IdGenerator;
+	public final fun idGenerator (Lio/github/dornol/idkit/worker/WorkerIdLease;Lio/github/dornol/idkit/spring/boot/IdKitProperties;Lio/github/dornol/idkit/redis/RedisWorkerIdLeaseStore;Ljava/util/concurrent/ScheduledExecutorService;Ljava/util/concurrent/ScheduledExecutorService;Lio/github/dornol/idkit/worker/LeaseRecoveryMetrics;Lorg/springframework/beans/factory/ObjectProvider;)Lio/github/dornol/idkit/IdGenerator;
 	public final fun idKitRecoveryScheduler ()Ljava/util/concurrent/ScheduledExecutorService;
 	public final fun idKitRedisClient (Lio/github/dornol/idkit/spring/boot/IdKitProperties;)Lio/lettuce/core/RedisClient;
 	public final fun idKitRedisConnection (Lio/lettuce/core/RedisClient;)Lio/lettuce/core/api/StatefulRedisConnection;

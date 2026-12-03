@@ -53,6 +53,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The Spring Boot integration (JDBC and Redis leases, `idkit-hibernate`, `idkit-jackson`, metrics)
+  is verified in a GraalVM native image in CI; it needs no extra reachability metadata.
+- Spring Boot: generators created by idkit (Snowflake/Flake with a lease backend, UUID v7, ULID)
+  publish their edge events to Micrometer as `idkit.generator.clock.regressions`,
+  `idkit.generator.clock.regression.drift`, `idkit.generator.sequence.overflows`, and
+  `idkit.generator.counter.borrows`, tagged with the generator `type`
+  (`IdKitGeneratorMetricsAutoConfiguration`, `MicrometerIdGeneratorListener`). The prefix is
+  `idkit.metrics.generator-prefix`; `idkit.metrics.enabled=false` turns it off, and an application
+  `IdGeneratorListener` bean replaces it (and is also passed to the generators without Micrometer).
 - New artifact `io.github.dornol:idkit-bom`: import it as a platform (Gradle) or with
   `<scope>import</scope>` (Maven) and declare the idkit modules without versions, so all of them
   stay on the same release.
@@ -65,6 +74,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `RecoveringLeasedIdGenerator.create(...)` overload exposing `recoveryScheduler`,
   `recoveryRetryJitterMillis`, and `recoveryMaxRetryDelayMillis` to Java callers.
 - `UlidParser.canonicalize(ulid)` returns the canonical uppercase form of a valid ULID.
+- TypeID support (`io.github.dornol.idkit.typeid`, spec v0.3): `TypeIdGenerator("user")` emits
+  `user_01h455vb4pex5vsknk084sn02q`-style ids backed by UUID v7 (or any `IdGenerator<UUID>`), and
+  `TypeIdParser` encodes, validates, and decodes them (`prefixOf`, `uuidOf`, `timestampOf`,
+  `minIdAt` / `maxIdAt`). Also `IdKitGenerators.typeId(prefix)`.
+- `UlidParser.toUuid(ulid)` / `UlidParser.fromUuid(uuid)` convert losslessly between a ULID and a
+  `java.util.UUID` holding the same 128 bits, for storing ULIDs in native `uuid` columns
+  (PostgreSQL's unsigned byte order keeps ULID order).
 - `FlakeIdParser`, `UlidParser`, and `UuidV7Parser` gain `minIdAt(instant)` / `maxIdAt(instant)`,
   the smallest and largest id of the time slice containing an instant, for turning a time range
   into a primary-key range (`WHERE id >= minIdAt(from) AND id < minIdAt(to)`).
@@ -91,6 +107,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Spring Boot: the JDBC/Redis lease and recovery metrics were never registered with the
+  `MeterRegistry` that Spring Boot auto-configures, because the idkit metrics auto-configurations
+  were evaluated before Boot's metrics auto-configurations. They now run after them.
 - Spring Boot JDBC/Redis lease Micrometer meters were registered under the literal name
   `${properties.metrics.prefix}...` instead of the configured prefix.
 - Redis leases derived their local deadline from the response time, overestimating ownership by

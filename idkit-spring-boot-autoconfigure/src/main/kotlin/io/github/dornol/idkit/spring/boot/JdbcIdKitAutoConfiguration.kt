@@ -1,6 +1,7 @@
 package io.github.dornol.idkit.spring.boot
 
 import io.github.dornol.idkit.IdGenerator
+import io.github.dornol.idkit.IdGeneratorListener
 import io.github.dornol.idkit.jdbc.JdbcLeaseDialect
 import io.github.dornol.idkit.jdbc.JdbcLeaseFailureListener
 import io.github.dornol.idkit.jdbc.JdbcLeaseMetrics
@@ -13,6 +14,7 @@ import io.github.dornol.idkit.worker.RecoveringLeasedIdGenerator
 import io.github.dornol.idkit.worker.SystemLeaseClock
 import io.github.dornol.idkit.worker.WorkerIdLease
 import org.slf4j.LoggerFactory
+import org.springframework.beans.factory.ObjectProvider
 import org.springframework.boot.autoconfigure.AutoConfiguration
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass
@@ -117,8 +119,12 @@ class JdbcIdKitAutoConfiguration {
         @org.springframework.beans.factory.annotation.Qualifier("idKitRecoveryScheduler")
         idKitRecoveryScheduler: ScheduledExecutorService,
         recoveryMetrics: LeaseRecoveryMetrics,
+        listener: ObjectProvider<IdGeneratorListener>,
     ): IdGenerator<Long> {
-        val factory = { acquired: WorkerIdLease -> IdKitGeneratorFactory.create(acquired, properties) }
+        val generatorListener = listener.idKitListener()
+        val factory = { acquired: WorkerIdLease ->
+            IdKitGeneratorFactory.create(acquired, properties, generatorListener)
+        }
         if (!properties.recovery.enabled) return LeasedIdGenerator(factory(lease), lease)
         return RecoveringLeasedIdGenerator(
             initialLease = lease,

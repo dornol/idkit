@@ -1,6 +1,7 @@
 package io.github.dornol.idkit.spring.boot
 
 import io.github.dornol.idkit.IdGenerator
+import io.github.dornol.idkit.IdGeneratorListener
 import io.github.dornol.idkit.flake.FlakeIdGenerator
 import io.github.dornol.idkit.flake.SnowflakeIdGenerator
 import io.github.dornol.idkit.worker.WorkerIdLease
@@ -35,7 +36,11 @@ internal object IdKitGeneratorFactory {
         }
     }
 
-    fun create(lease: WorkerIdLease, properties: IdKitProperties): IdGenerator<Long> {
+    fun create(
+        lease: WorkerIdLease,
+        properties: IdKitProperties,
+        listener: IdGeneratorListener = IdGeneratorListener.NOOP,
+    ): IdGenerator<Long> {
         val generator = properties.generator
         return when (generator.type) {
             IdKitProperties.Type.SNOWFLAKE -> SnowflakeIdGenerator(
@@ -43,6 +48,7 @@ internal object IdKitGeneratorFactory {
                 datacenterId = lease.datacenterId,
                 epochStart = generator.epoch,
                 clockRegressionTolerance = generator.clockRegressionTolerance,
+                listener = listener,
             )
             IdKitProperties.Type.FLAKE -> FlakeIdGenerator(
                 timestampBits = generator.timestampBits,
@@ -53,6 +59,7 @@ internal object IdKitGeneratorFactory {
                 datacenterId = lease.datacenterId,
                 workerId = lease.workerId,
                 clockRegressionTolerance = generator.clockRegressionTolerance,
+                listener = listener,
             )
             else -> error("Generator type ${generator.type} does not use a worker lease")
         }
