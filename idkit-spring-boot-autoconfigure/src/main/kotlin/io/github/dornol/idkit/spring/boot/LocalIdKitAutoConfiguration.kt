@@ -5,6 +5,7 @@ import io.github.dornol.idkit.IdGeneratorListener
 import io.github.dornol.idkit.nanoid.NanoIdGenerator
 import io.github.dornol.idkit.ulid.UlidIdGenerator
 import io.github.dornol.idkit.uuidv7.UuidV7IdGenerator
+import java.util.UUID
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.boot.autoconfigure.AutoConfiguration
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass
@@ -24,7 +25,7 @@ class LocalIdKitAutoConfiguration {
     fun uuidV7IdGenerator(
         properties: IdKitProperties,
         listener: ObjectProvider<IdGeneratorListener>,
-    ): IdGenerator<java.util.UUID> = UuidV7IdGenerator(
+    ): IdGenerator<UUID> = UuidV7IdGenerator(
         listener = listener.idKitListener(),
         counterMode = properties.generator.uuidV7CounterMode,
     )

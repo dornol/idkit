@@ -126,8 +126,8 @@ class RedisWorkerIdLeaseStore(
         val ttl = commands.pttl(key)
         val rawToken = commands.get(key)
         val fenceSeparator = rawToken?.indexOf('|') ?: -1
-        val fencingToken = if (fenceSeparator > 0) rawToken!!.substring(0, fenceSeparator).toLongOrNull() ?: 0L else 0L
-        val ownerToken = if (fenceSeparator > 0) rawToken!!.substring(fenceSeparator + 1) else rawToken
+        val fencingToken = if (fenceSeparator > 0) rawToken?.substring(0, fenceSeparator)?.toLongOrNull() ?: 0L else 0L
+        val ownerToken = if (fenceSeparator > 0) rawToken?.substring(fenceSeparator + 1) else rawToken
         return RedisLeaseStatus(
             workerId = workerId,
             datacenterId = datacenterId,

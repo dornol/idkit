@@ -1,5 +1,7 @@
 package io.github.dornol.idkit.worker
 
+import java.util.concurrent.ConcurrentHashMap
+
 /**
  * Accepts only strictly newer fencing tokens for each logical downstream resource.
  *
@@ -32,7 +34,7 @@ class StaleFencingTokenException(
 
 /** In-memory validator for one JVM; use a shared durable implementation across processes. */
 class InMemoryFencingTokenValidator : FencingTokenValidator {
-    private val tokens = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val tokens = ConcurrentHashMap<String, Long>()
 
     override fun current(resource: String): Long? {
         require(resource.isNotBlank()) { "resource must not be blank" }

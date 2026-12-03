@@ -1,8 +1,10 @@
 package io.github.dornol.idkit.spring.boot
 
+import io.github.dornol.idkit.IdGeneratorListener
 import io.github.dornol.idkit.worker.WorkerIdLease
 import java.time.Duration
 import java.util.concurrent.ThreadLocalRandom
+import org.springframework.beans.factory.ObjectProvider
 
 /** Shared, backend-independent bootstrap policy for the JDBC and Redis integrations. */
 internal object IdKitAutoConfigurationSupport {
@@ -122,8 +124,8 @@ internal object IdKitAutoConfigurationSupport {
 }
 
 /**
- * The application's (or the Micrometer) [io.github.dornol.idkit.IdGeneratorListener], or the no-op
+ * The application's (or the Micrometer) [IdGeneratorListener], or the no-op
  * listener when none or several are defined.
  */
-internal fun org.springframework.beans.factory.ObjectProvider<io.github.dornol.idkit.IdGeneratorListener>.idKitListener():
-        io.github.dornol.idkit.IdGeneratorListener = getIfUnique { io.github.dornol.idkit.IdGeneratorListener.NOOP }
+internal fun ObjectProvider<IdGeneratorListener>.idKitListener():
+        IdGeneratorListener = getIfUnique { IdGeneratorListener.NOOP }

@@ -4,6 +4,7 @@ import io.github.dornol.idkit.redis.MicrometerRedisLeaseMetrics
 import io.github.dornol.idkit.redis.NoopRedisLeaseMetrics
 import io.github.dornol.idkit.redis.RedisLeaseMetrics
 import io.github.dornol.idkit.worker.LeaseRecoveryMetrics
+import io.github.dornol.idkit.worker.NoopLeaseRecoveryMetrics
 import io.micrometer.core.instrument.MeterRegistry
 import org.springframework.boot.autoconfigure.AutoConfiguration
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean
@@ -44,6 +45,6 @@ class RedisMicrometerIdKitAutoConfiguration {
     ): LeaseRecoveryMetrics = if (properties.metrics.enabled) {
         MicrometerLeaseRecoveryMetrics(registry, "${properties.metrics.prefix}.recovery")
     } else {
-        io.github.dornol.idkit.worker.NoopLeaseRecoveryMetrics
+        NoopLeaseRecoveryMetrics
     }
 }

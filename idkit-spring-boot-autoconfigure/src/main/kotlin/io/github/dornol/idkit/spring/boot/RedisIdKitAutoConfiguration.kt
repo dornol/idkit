@@ -6,24 +6,25 @@ import io.github.dornol.idkit.redis.NoopRedisLeaseMetrics
 import io.github.dornol.idkit.redis.RedisLeaseFailureListener
 import io.github.dornol.idkit.redis.RedisLeaseMetrics
 import io.github.dornol.idkit.redis.RedisWorkerIdLeaseStore
-import io.github.dornol.idkit.worker.LeasedIdGenerator
 import io.github.dornol.idkit.worker.LeaseRecoveryMetrics
+import io.github.dornol.idkit.worker.LeasedIdGenerator
 import io.github.dornol.idkit.worker.NoopLeaseRecoveryMetrics
 import io.github.dornol.idkit.worker.RecoveringLeasedIdGenerator
 import io.github.dornol.idkit.worker.WorkerIdLease
 import io.lettuce.core.RedisClient
+import io.lettuce.core.RedisURI
 import io.lettuce.core.api.StatefulRedisConnection
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.ObjectProvider
+import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.boot.autoconfigure.AutoConfiguration
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean
-import java.util.concurrent.Executors
-import java.util.concurrent.ScheduledExecutorService
-import io.lettuce.core.RedisURI
 
 @AutoConfiguration
 @ConditionalOnClass(RedisWorkerIdLeaseStore::class)
@@ -57,16 +58,16 @@ class RedisIdKitAutoConfiguration {
     @Bean(destroyMethod = "close")
     @ConditionalOnMissingBean(name = ["idKitRedisConnection"])
     fun idKitRedisConnection(
-        @org.springframework.beans.factory.annotation.Qualifier("idKitRedisClient") client: RedisClient,
+        @Qualifier("idKitRedisClient") client: RedisClient,
     ): StatefulRedisConnection<String, String> =
         client.connect()
 
     @Bean(destroyMethod = "close")
     @ConditionalOnMissingBean(RedisWorkerIdLeaseStore::class)
     fun redisWorkerIdLeaseStore(
-        @org.springframework.beans.factory.annotation.Qualifier("idKitRedisConnection")
+        @Qualifier("idKitRedisConnection")
         connection: StatefulRedisConnection<String, String>,
-        @org.springframework.beans.factory.annotation.Qualifier("idKitScheduler")
+        @Qualifier("idKitScheduler")
         idKitScheduler: ScheduledExecutorService,
         properties: IdKitProperties,
         metrics: RedisLeaseMetrics,
@@ -106,9 +107,9 @@ class RedisIdKitAutoConfiguration {
         lease: WorkerIdLease,
         properties: IdKitProperties,
         store: RedisWorkerIdLeaseStore,
-        @org.springframework.beans.factory.annotation.Qualifier("idKitScheduler")
+        @Qualifier("idKitScheduler")
         idKitScheduler: ScheduledExecutorService,
-        @org.springframework.beans.factory.annotation.Qualifier("idKitRecoveryScheduler")
+        @Qualifier("idKitRecoveryScheduler")
         idKitRecoveryScheduler: ScheduledExecutorService,
         recoveryMetrics: LeaseRecoveryMetrics,
         listener: ObjectProvider<IdGeneratorListener>,

@@ -47,14 +47,14 @@ class IdKitJacksonModule @JvmOverloads constructor(
             setSerializers(
                 SimpleSerializers().apply {
                     addSerializer(Long::class.javaObjectType, LONG_AS_STRING_SERIALIZER)
-                    addSerializer(Long::class.javaPrimitiveType, LONG_AS_STRING_SERIALIZER)
+                    addSerializer(Long::class.java, LONG_AS_STRING_SERIALIZER)
                     addSerializer(LongArray::class.java, LongArrayAsStringsSerializer)
                 },
             )
             setDeserializers(
                 SimpleDeserializers().apply {
                     addDeserializer(Long::class.javaObjectType, LongIdDeserializer.BOXED)
-                    addDeserializer(Long::class.javaPrimitiveType!!, LongIdDeserializer.PRIMITIVE)
+                    addDeserializer(Long::class.java, LongIdDeserializer.PRIMITIVE)
                     addDeserializer(LongArray::class.java, LongArrayIdDeserializer)
                 },
             )

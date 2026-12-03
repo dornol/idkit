@@ -7,25 +7,26 @@ import io.github.dornol.idkit.jdbc.JdbcLeaseFailureListener
 import io.github.dornol.idkit.jdbc.JdbcLeaseMetrics
 import io.github.dornol.idkit.jdbc.JdbcWorkerIdLeaseStore
 import io.github.dornol.idkit.jdbc.NoopJdbcLeaseMetrics
-import io.github.dornol.idkit.worker.LeasedIdGenerator
 import io.github.dornol.idkit.worker.LeaseRecoveryMetrics
+import io.github.dornol.idkit.worker.LeasedIdGenerator
 import io.github.dornol.idkit.worker.NoopLeaseRecoveryMetrics
 import io.github.dornol.idkit.worker.RecoveringLeasedIdGenerator
 import io.github.dornol.idkit.worker.SystemLeaseClock
 import io.github.dornol.idkit.worker.WorkerIdLease
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import javax.sql.DataSource
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.ObjectProvider
+import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.boot.autoconfigure.AutoConfiguration
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.boot.context.properties.EnableConfigurationProperties
-import org.springframework.context.annotation.Bean
 import org.springframework.context.ApplicationContext
-import java.util.concurrent.Executors
-import java.util.concurrent.ScheduledExecutorService
-import javax.sql.DataSource
+import org.springframework.context.annotation.Bean
 
 @AutoConfiguration(
     // Spring Boot 4 moved DataSourceAutoConfiguration to org.springframework.boot.jdbc.autoconfigure.
@@ -61,7 +62,7 @@ class JdbcIdKitAutoConfiguration {
     @ConditionalOnMissingBean(JdbcWorkerIdLeaseStore::class)
     fun jdbcWorkerIdLeaseStore(
         applicationContext: ApplicationContext,
-        @org.springframework.beans.factory.annotation.Qualifier("idKitScheduler")
+        @Qualifier("idKitScheduler")
         idKitScheduler: ScheduledExecutorService,
         properties: IdKitProperties,
         metrics: JdbcLeaseMetrics,
@@ -114,9 +115,9 @@ class JdbcIdKitAutoConfiguration {
         lease: WorkerIdLease,
         properties: IdKitProperties,
         store: JdbcWorkerIdLeaseStore,
-        @org.springframework.beans.factory.annotation.Qualifier("idKitScheduler")
+        @Qualifier("idKitScheduler")
         idKitScheduler: ScheduledExecutorService,
-        @org.springframework.beans.factory.annotation.Qualifier("idKitRecoveryScheduler")
+        @Qualifier("idKitRecoveryScheduler")
         idKitRecoveryScheduler: ScheduledExecutorService,
         recoveryMetrics: LeaseRecoveryMetrics,
         listener: ObjectProvider<IdGeneratorListener>,

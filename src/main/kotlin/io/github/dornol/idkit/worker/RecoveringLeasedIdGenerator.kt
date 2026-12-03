@@ -1,16 +1,18 @@
 package io.github.dornol.idkit.worker
 
 import io.github.dornol.idkit.IdGenerator
-import org.slf4j.LoggerFactory
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Delayed
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.ThreadLocalRandom
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
-import java.util.concurrent.ThreadLocalRandom
 import java.util.function.Function
 import java.util.function.Supplier
+import org.slf4j.LoggerFactory
 
 /**
  * Reacquires a worker lease after it expires and atomically swaps to a generator built for the
@@ -101,7 +103,7 @@ class RecoveringLeasedIdGenerator<T>(
     private val state = AtomicReference(State(LeasedIdGenerator(initialGenerator, initialLease)))
     /** One generator per identity ever used; only the recovery thread writes (under `recovering`). */
     private val generatorsByIdentity: MutableMap<Pair<Int, Int>, IdGenerator<T>> =
-        java.util.concurrent.ConcurrentHashMap<Pair<Int, Int>, IdGenerator<T>>().apply {
+        ConcurrentHashMap<Pair<Int, Int>, IdGenerator<T>>().apply {
             put(identityOf(initialLease), initialGenerator)
         }
     private val lastFailure = AtomicReference<Throwable?>(null)
@@ -264,7 +266,7 @@ class RecoveringLeasedIdGenerator<T>(
 
     private object NoopScheduledFuture : ScheduledFuture<Any?> {
         override fun getDelay(unit: TimeUnit): Long = 0
-        override fun compareTo(other: java.util.concurrent.Delayed): Int = 0
+        override fun compareTo(other: Delayed): Int = 0
         override fun cancel(mayInterruptIfRunning: Boolean): Boolean = false
         override fun isCancelled(): Boolean = false
         override fun isDone(): Boolean = true

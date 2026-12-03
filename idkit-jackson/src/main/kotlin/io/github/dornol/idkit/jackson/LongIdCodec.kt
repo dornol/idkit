@@ -45,7 +45,7 @@ internal val LONG_AS_STRING_SERIALIZER: ToStringSerializer = ToStringSerializer.
 
 /** Deserializer for `Long` (boxed) and `long` (primitive) id properties and elements. */
 internal class LongIdDeserializer(private val primitive: Boolean) :
-    StdScalarDeserializer<Long>(if (primitive) Long::class.javaPrimitiveType!! else Long::class.javaObjectType) {
+    StdScalarDeserializer<Long>(if (primitive) Long::class.java else Long::class.javaObjectType) {
 
     override fun deserialize(p: JsonParser, ctxt: DeserializationContext): Long? =
         readLongId(p, ctxt, handledType()) ?: getNullValue(ctxt)
@@ -88,7 +88,7 @@ internal object LongArrayIdDeserializer : StdDeserializer<LongArray>(LongArray::
         var values = LongArray(8)
         var size = 0
         while (p.nextToken() != JsonToken.END_ARRAY) {
-            val element = readLongId(p, ctxt, java.lang.Long.TYPE)
+            val element = readLongId(p, ctxt, Long::class.java)
                 ?: ctxt.reportInputMismatch(this, "`null` is not a valid element of a `long[]` id array")
             if (size == values.size) values = values.copyOf(size * 2)
             values[size++] = element
