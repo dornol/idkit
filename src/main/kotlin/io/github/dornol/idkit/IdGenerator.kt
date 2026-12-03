@@ -1,5 +1,7 @@
 package io.github.dornol.idkit
 
+import java.util.function.Function
+
 /**
  * Contract for id generators that emit values of type [T].
  *
@@ -31,4 +33,30 @@ interface IdGenerator<T> {
         return List(count) { nextId() }
     }
 
+    /**
+     * Returns a generator that applies [transform] to every id this generator emits, for example to
+     * wrap ids in a type of their own so that ids of different entities cannot be mixed up:
+     *
+     * ```kotlin
+     * @JvmInline value class OrderId(val value: Long)
+     *
+     * val orderIds: IdGenerator<OrderId> = SnowflakeIdGenerator(workerId = 1, datacenterId = 1).map(::OrderId)
+     * ```
+     *
+     * From Java, `generator.map(OrderId::new)` works the same way with a record. The returned
+     * generator delegates [nextIds] to this generator's [nextIds], so batching (if any) still applies.
+     * [transform] must be thread-safe; it is called on the generating thread.
+     *
+     * @since 4.0.0
+     */
+    fun <R> map(transform: Function<in T, out R>): IdGenerator<R> = MappedIdGenerator(this, transform)
+}
+
+private class MappedIdGenerator<T, R>(
+    private val delegate: IdGenerator<T>,
+    private val transform: Function<in T, out R>,
+) : IdGenerator<R> {
+    override fun nextId(): R = transform.apply(delegate.nextId())
+
+    override fun nextIds(count: Int): List<R> = delegate.nextIds(count).map(transform::apply)
 }

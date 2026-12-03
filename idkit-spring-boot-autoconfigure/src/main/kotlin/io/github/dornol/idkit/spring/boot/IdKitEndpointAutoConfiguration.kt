@@ -16,6 +16,7 @@ import org.springframework.beans.factory.ObjectProvider
     afterName = [
         "io.github.dornol.idkit.spring.boot.JdbcIdKitAutoConfiguration",
         "io.github.dornol.idkit.spring.boot.RedisIdKitAutoConfiguration",
+        "io.github.dornol.idkit.spring.boot.R2dbcIdKitAutoConfiguration",
         "io.github.dornol.idkit.spring.boot.LocalIdKitAutoConfiguration",
     ],
 )

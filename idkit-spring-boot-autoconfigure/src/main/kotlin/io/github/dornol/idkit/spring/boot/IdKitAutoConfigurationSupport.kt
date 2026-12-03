@@ -55,6 +55,15 @@ internal object IdKitAutoConfigurationSupport {
         }
     }
 
+    fun validateR2dbc(properties: IdKitProperties) {
+        require(!properties.r2dbc.clockSkewAllowance.isNegative) {
+            "idkit.r2dbc.clock-skew-allowance must not be negative"
+        }
+        require(properties.r2dbc.connectionFactoryBeanName?.isNotBlank() != false) {
+            "idkit.r2dbc.connection-factory-bean-name must not be blank"
+        }
+    }
+
     fun validateHeartbeatInterval(properties: IdKitProperties) {
         val interval = properties.heartbeatInterval ?: return
         require(interval.isPositiveDuration()) { "idkit.heartbeat-interval must be positive" }

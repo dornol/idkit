@@ -28,6 +28,7 @@ import org.springframework.context.annotation.Conditional
         LocalIdKitAutoConfiguration::class,
         JdbcIdKitAutoConfiguration::class,
         RedisIdKitAutoConfiguration::class,
+        R2dbcIdKitAutoConfiguration::class,
     ],
     // Evaluated after Spring Boot has created its MeterRegistry; otherwise @ConditionalOnBean fails.
     afterName = [

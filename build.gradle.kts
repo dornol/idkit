@@ -94,12 +94,14 @@ subprojects {
 val idkitLibraryModules: Map<String, String> = linkedMapOf(
     ":" to "io.github.dornol.idkit",
     ":idkit-jdbc" to "io.github.dornol.idkit.jdbc",
+    ":idkit-r2dbc" to "io.github.dornol.idkit.r2dbc",
     ":idkit-redis" to "io.github.dornol.idkit.redis",
     ":idkit-jackson" to "io.github.dornol.idkit.jackson",
     ":idkit-hibernate" to "io.github.dornol.idkit.hibernate",
     ":idkit-spring-boot-autoconfigure" to "io.github.dornol.idkit.spring.boot.autoconfigure",
     ":idkit-spring-boot-starter-jdbc" to "io.github.dornol.idkit.spring.boot.starter.jdbc",
     ":idkit-spring-boot-starter-redis" to "io.github.dornol.idkit.spring.boot.starter.redis",
+    ":idkit-spring-boot-starter-r2dbc" to "io.github.dornol.idkit.spring.boot.starter.r2dbc",
 )
 extra["idkitLibraryModules"] = idkitLibraryModules.keys.toList()
 

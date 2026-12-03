@@ -15,6 +15,11 @@ slf4j = "2.0.20"
 jackson = "3.1.8"
 hibernate = "6.6.59.Final"
 h2 = "2.3.232"
+r2dbcSpi = "1.0.0.RELEASE"
+reactor = "3.8.9"
+r2dbcPostgresql = "1.1.3.RELEASE"
+r2dbcMysql = "1.4.3"
+r2dbcMariadb = "1.4.2"
 
 [libraries]
 junitBom = { module = "org.junit:junit-bom", version.ref = "junit" }
@@ -35,3 +40,8 @@ slf4jApi = { module = "org.slf4j:slf4j-api", version.ref = "slf4j" }
 jacksonDatabind = { module = "tools.jackson.core:jackson-databind", version.ref = "jackson" }
 hibernateCore = { module = "org.hibernate.orm:hibernate-core", version.ref = "hibernate" }
 h2 = { module = "com.h2database:h2", version.ref = "h2" }
+r2dbcSpi = { module = "io.r2dbc:r2dbc-spi", version.ref = "r2dbcSpi" }
+reactorCore = { module = "io.projectreactor:reactor-core", version.ref = "reactor" }
+r2dbcPostgresql = { module = "org.postgresql:r2dbc-postgresql", version.ref = "r2dbcPostgresql" }
+r2dbcMysql = { module = "io.asyncer:r2dbc-mysql", version.ref = "r2dbcMysql" }
+r2dbcMariadb = { module = "org.mariadb:r2dbc-mariadb", version.ref = "r2dbcMariadb" }

@@ -148,12 +148,14 @@ Every idkit jar is an automatic module with a stable `Automatic-Module-Name`:
 |---|---|
 | `idkit` | `io.github.dornol.idkit` |
 | `idkit-jdbc` | `io.github.dornol.idkit.jdbc` |
+| `idkit-r2dbc` | `io.github.dornol.idkit.r2dbc` |
 | `idkit-redis` | `io.github.dornol.idkit.redis` |
 | `idkit-jackson` | `io.github.dornol.idkit.jackson` |
 | `idkit-hibernate` | `io.github.dornol.idkit.hibernate` |
 | `idkit-spring-boot-autoconfigure` | `io.github.dornol.idkit.spring.boot.autoconfigure` |
 | `idkit-spring-boot-starter-jdbc` | `io.github.dornol.idkit.spring.boot.starter.jdbc` |
 | `idkit-spring-boot-starter-redis` | `io.github.dornol.idkit.spring.boot.starter.redis` |
+| `idkit-spring-boot-starter-r2dbc` | `io.github.dornol.idkit.spring.boot.starter.r2dbc` |
 
 ```java
 module com.example.app {
@@ -179,7 +181,7 @@ local after the lease is acquired.
 
 ### Spring Boot
 
-For Spring Boot applications, use the backend-specific starter. Both starters may be present
+For Spring Boot applications, use the backend-specific starter. Several starters may be present
 at the same time; only the backend selected by `idkit.backend` is initialized.
 
 JDBC:
@@ -198,11 +200,19 @@ dependencies {
 }
 ```
 
+R2DBC (see [R2DBC worker leases](#r2dbc-worker-leases)):
+
+```kotlin
+dependencies {
+    implementation("io.github.dornol:idkit-spring-boot-starter-r2dbc:<version>")
+}
+```
+
 Configure one backend and inject `IdGenerator<Long>` into application services:
 
 ```yaml
 idkit:
-  backend: jdbc # jdbc or redis
+  backend: jdbc # jdbc, r2dbc, or redis
   # Optional when multiple services share one lease backend.
   # lease-namespace: service1
   worker-count: 32
@@ -519,6 +529,28 @@ same prefix sort lexicographically in creation order. A common pattern is to sto
 Pass any `IdGenerator<UUID>` as the second constructor argument to change the UUID source. From Java:
 `IdKitGenerators.typeId("user")`.
 
+### Typed ids
+
+Give each entity its own id type so a `UserId` cannot be passed where an `OrderId` is expected.
+`map` wraps the ids of any generator, and `TypeIdType` ties a TypeID prefix to a wrapper type:
+
+```kotlin
+@JvmInline value class OrderId(val value: Long)
+@JvmInline value class UserId(val value: String)
+
+val orderIds: IdGenerator<OrderId> = SnowflakeIdGenerator(workerId = 1, datacenterId = 1).map(::OrderId)
+
+object UserIds : TypeIdType<UserId>("user", ::UserId)
+
+val userId: UserId = UserIds.nextId()        // UserId(value=user_01h455vb4pex5vsknk084sn02q)
+UserIds.parse(request.userId)                // throws for "order_..." or a malformed TypeID
+UserIds.isValid(text)                        // never throws
+UserIds.fromUuid(uuidFromTheDatabase)
+```
+
+Both keep the source generator's batching for `nextIds`. From Java, use records:
+`snowflake.map(OrderId::new)`, `new TypeIdType<>("user", UserId::new)`.
+
 ## Parsers
 
 Each time-ordered generator has a matching parser that recovers the embedded metadata — useful for log correlation, incident triage, and debugging.
@@ -700,6 +732,35 @@ has a monotonically increasing `fencingToken` for rejecting stale workers in dow
 Calling `JdbcWorkerIdLeaseStore.close()` releases every lease acquired from that store, which is
 useful from an application shutdown hook. For Micrometer users, pass `MicrometerJdbcLeaseMetrics`
 as the `metrics` option to expose acquired, failed, heartbeat, released, and active-lease meters.
+
+### R2DBC worker leases
+
+Reactive applications without a JDBC driver can lease worker identities through R2DBC with
+`idkit-r2dbc`. It uses the same table as `idkit-jdbc`, so the two stores are interchangeable:
+
+```kotlin
+dependencies {
+    implementation("io.github.dornol:idkit-r2dbc:<version>")
+    runtimeOnly("org.postgresql:r2dbc-postgresql") // or io.asyncer:r2dbc-mysql, org.mariadb:r2dbc-mariadb
+}
+```
+
+```kotlin
+val store = R2dbcWorkerIdLeaseStore(connectionFactory, scheduler, R2dbcLeaseDialect.POSTGRESQL)
+val lease = store.acquireAny(workerCount = 32, owner = "orders-1")
+val generator = LeasedIdGenerator(SnowflakeIdGenerator(lease.workerId, lease.datacenterId), lease)
+```
+
+- Dialects: `POSTGRESQL`, `MYSQL`, `MARIADB`. `inspect`, `validateSchema`, `migrationSql`,
+  `R2dbcLeaseFailureListener`, and `MicrometerR2dbcLeaseMetrics` mirror their JDBC counterparts.
+- `WorkerIdLeaseStore` is a blocking contract, so the store blocks for at most `operationTimeout`
+  per database round trip. idkit only calls it at startup and on its own heartbeat thread; never
+  call it from a reactive pipeline or an event-loop thread, where Reactor rejects blocking calls.
+  ID generation itself never touches the database.
+- With Spring Boot, set `idkit.backend: r2dbc`. The application's `ConnectionFactory` is used
+  (or the bean named by `idkit.r2dbc.connection-factory-bean-name`); `idkit.r2dbc.*` mirrors
+  `idkit.jdbc.*` (`auto-initialize`, `validate-schema`, `dialect`, `table-name`,
+  `clock-skew-allowance`), and metrics are published as `idkit.lease.r2dbc.lease.*`.
 
 ### Flake / Snowflake
 

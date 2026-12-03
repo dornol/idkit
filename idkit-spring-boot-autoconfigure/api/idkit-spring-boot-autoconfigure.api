@@ -58,6 +58,7 @@ public final class io/github/dornol/idkit/spring/boot/IdKitProperties {
 	public final fun getLeaseTtl ()Ljava/time/Duration;
 	public final fun getMetrics ()Lio/github/dornol/idkit/spring/boot/IdKitProperties$Metrics;
 	public final fun getOwner ()Ljava/lang/String;
+	public final fun getR2dbc ()Lio/github/dornol/idkit/spring/boot/IdKitProperties$R2dbc;
 	public final fun getRecovery ()Lio/github/dornol/idkit/spring/boot/IdKitProperties$Recovery;
 	public final fun getRedis ()Lio/github/dornol/idkit/spring/boot/IdKitProperties$Redis;
 	public final fun getStartupJitter ()Ljava/time/Duration;
@@ -76,6 +77,7 @@ public final class io/github/dornol/idkit/spring/boot/IdKitProperties {
 	public final fun setLeaseTtl (Ljava/time/Duration;)V
 	public final fun setMetrics (Lio/github/dornol/idkit/spring/boot/IdKitProperties$Metrics;)V
 	public final fun setOwner (Ljava/lang/String;)V
+	public final fun setR2dbc (Lio/github/dornol/idkit/spring/boot/IdKitProperties$R2dbc;)V
 	public final fun setRecovery (Lio/github/dornol/idkit/spring/boot/IdKitProperties$Recovery;)V
 	public final fun setRedis (Lio/github/dornol/idkit/spring/boot/IdKitProperties$Redis;)V
 	public final fun setStartupJitter (Ljava/time/Duration;)V
@@ -85,6 +87,7 @@ public final class io/github/dornol/idkit/spring/boot/IdKitProperties {
 
 public final class io/github/dornol/idkit/spring/boot/IdKitProperties$Backend : java/lang/Enum {
 	public static final field JDBC Lio/github/dornol/idkit/spring/boot/IdKitProperties$Backend;
+	public static final field R2DBC Lio/github/dornol/idkit/spring/boot/IdKitProperties$Backend;
 	public static final field REDIS Lio/github/dornol/idkit/spring/boot/IdKitProperties$Backend;
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public static fun valueOf (Ljava/lang/String;)Lio/github/dornol/idkit/spring/boot/IdKitProperties$Backend;
@@ -159,6 +162,31 @@ public final class io/github/dornol/idkit/spring/boot/IdKitProperties$Metrics {
 	public final fun setEnabled (Z)V
 	public final fun setGeneratorPrefix (Ljava/lang/String;)V
 	public final fun setPrefix (Ljava/lang/String;)V
+}
+
+public final class io/github/dornol/idkit/spring/boot/IdKitProperties$R2dbc {
+	public fun <init> ()V
+	public final fun getAutoInitialize ()Z
+	public final fun getClockSkewAllowance ()Ljava/time/Duration;
+	public final fun getConnectionFactoryBeanName ()Ljava/lang/String;
+	public final fun getDialect ()Lio/github/dornol/idkit/spring/boot/IdKitProperties$R2dbcDialect;
+	public final fun getTableName ()Ljava/lang/String;
+	public final fun getValidateSchema ()Z
+	public final fun setAutoInitialize (Z)V
+	public final fun setClockSkewAllowance (Ljava/time/Duration;)V
+	public final fun setConnectionFactoryBeanName (Ljava/lang/String;)V
+	public final fun setDialect (Lio/github/dornol/idkit/spring/boot/IdKitProperties$R2dbcDialect;)V
+	public final fun setTableName (Ljava/lang/String;)V
+	public final fun setValidateSchema (Z)V
+}
+
+public final class io/github/dornol/idkit/spring/boot/IdKitProperties$R2dbcDialect : java/lang/Enum {
+	public static final field MARIADB Lio/github/dornol/idkit/spring/boot/IdKitProperties$R2dbcDialect;
+	public static final field MYSQL Lio/github/dornol/idkit/spring/boot/IdKitProperties$R2dbcDialect;
+	public static final field POSTGRESQL Lio/github/dornol/idkit/spring/boot/IdKitProperties$R2dbcDialect;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lio/github/dornol/idkit/spring/boot/IdKitProperties$R2dbcDialect;
+	public static fun values ()[Lio/github/dornol/idkit/spring/boot/IdKitProperties$R2dbcDialect;
 }
 
 public final class io/github/dornol/idkit/spring/boot/IdKitProperties$Recovery {
@@ -243,6 +271,23 @@ public final class io/github/dornol/idkit/spring/boot/MicrometerLeaseRecoveryMet
 	public fun recoveryAttempted ()V
 	public fun recoveryFailed ()V
 	public fun recoverySucceeded ()V
+}
+
+public final class io/github/dornol/idkit/spring/boot/R2dbcIdKitAutoConfiguration {
+	public fun <init> ()V
+	public final fun idGenerator (Lio/github/dornol/idkit/worker/WorkerIdLease;Lio/github/dornol/idkit/spring/boot/IdKitProperties;Lio/github/dornol/idkit/r2dbc/R2dbcWorkerIdLeaseStore;Ljava/util/concurrent/ScheduledExecutorService;Ljava/util/concurrent/ScheduledExecutorService;Lio/github/dornol/idkit/worker/LeaseRecoveryMetrics;Lorg/springframework/beans/factory/ObjectProvider;)Lio/github/dornol/idkit/IdGenerator;
+	public final fun idKitRecoveryScheduler ()Ljava/util/concurrent/ScheduledExecutorService;
+	public final fun idKitScheduler ()Ljava/util/concurrent/ScheduledExecutorService;
+	public final fun idKitWorkerIdLease (Lio/github/dornol/idkit/r2dbc/R2dbcWorkerIdLeaseStore;Lio/github/dornol/idkit/spring/boot/IdKitProperties;)Lio/github/dornol/idkit/worker/WorkerIdLease;
+	public final fun leaseRecoveryMetrics ()Lio/github/dornol/idkit/worker/LeaseRecoveryMetrics;
+	public final fun r2dbcLeaseMetrics ()Lio/github/dornol/idkit/r2dbc/R2dbcLeaseMetrics;
+	public final fun r2dbcWorkerIdLeaseStore (Lorg/springframework/context/ApplicationContext;Ljava/util/concurrent/ScheduledExecutorService;Lio/github/dornol/idkit/spring/boot/IdKitProperties;Lio/github/dornol/idkit/r2dbc/R2dbcLeaseMetrics;)Lio/github/dornol/idkit/r2dbc/R2dbcWorkerIdLeaseStore;
+}
+
+public final class io/github/dornol/idkit/spring/boot/R2dbcMicrometerIdKitAutoConfiguration {
+	public fun <init> ()V
+	public final fun leaseRecoveryMetrics (Lio/micrometer/core/instrument/MeterRegistry;Lio/github/dornol/idkit/spring/boot/IdKitProperties;)Lio/github/dornol/idkit/worker/LeaseRecoveryMetrics;
+	public final fun r2dbcLeaseMetrics (Lio/micrometer/core/instrument/MeterRegistry;Lio/github/dornol/idkit/spring/boot/IdKitProperties;)Lio/github/dornol/idkit/r2dbc/R2dbcLeaseMetrics;
 }
 
 public final class io/github/dornol/idkit/spring/boot/RedisIdKitAutoConfiguration {

@@ -111,6 +111,52 @@ class IdKitSpringBootIntegrationTest {
     }
 
     @Test
+    fun r2dbcBackendCreatesGeneratorHealthAndMetricsOnPostgres() {
+        val registry = SimpleMeterRegistry()
+        val connectionFactory = io.r2dbc.spi.ConnectionFactories.get(
+            "r2dbc:postgresql://idkit:idkit@${postgres.host}:${postgres.getMappedPort(5432)}/idkit",
+        )
+        ApplicationContextRunner()
+            .withConfiguration(
+                AutoConfigurations.of(
+                    JdbcIdKitAutoConfiguration::class.java,
+                    RedisIdKitAutoConfiguration::class.java,
+                    R2dbcIdKitAutoConfiguration::class.java,
+                    R2dbcMicrometerIdKitAutoConfiguration::class.java,
+                    IdKitHealthAutoConfiguration::class.java,
+                ),
+            )
+            .withBean(io.r2dbc.spi.ConnectionFactory::class.java, Supplier { connectionFactory })
+            .withBean(DataSource::class.java, Supplier { postgresDataSource })
+            .withBean(MeterRegistry::class.java, Supplier { registry })
+            .withPropertyValues(
+                "idkit.backend=r2dbc",
+                "idkit.lease-namespace=springr2dbc",
+                "idkit.worker-count=4",
+                "idkit.owner=spring-r2dbc-test",
+                "idkit.r2dbc.auto-initialize=true",
+                "idkit.r2dbc.validate-schema=true",
+                "idkit.heartbeat-interval=200ms",
+                "idkit.lease-ttl=1s",
+            )
+            .run { context ->
+                assertTrue(context.getBean(IdGenerator::class.java).nextId() is Long)
+                assertNotNull(context.getBean(io.github.dornol.idkit.r2dbc.R2dbcWorkerIdLeaseStore::class.java))
+                assertTrue(context.getBeansOfType(JdbcWorkerIdLeaseStore::class.java).isEmpty())
+                assertTrue(registry.meters.any { it.id.name == "idkit.lease.r2dbc.lease.acquired" }, registry.meters.map { it.id.name }.toString())
+
+                val lease = context.getBean(io.github.dornol.idkit.worker.WorkerIdLease::class.java)
+                // Outlive the 1s TTL several times over: the heartbeat must keep renewing.
+                Thread.sleep(2_500)
+                assertTrue(lease.isValid)
+                assertTrue(registry.counter("idkit.lease.r2dbc.lease.heartbeat.succeeded").count() >= 5)
+                assertEquals("UP", context.getBean(HealthIndicator::class.java).health()!!.status.code)
+                lease.close()
+                assertEquals("DOWN", context.getBean(HealthIndicator::class.java).health()!!.status.code)
+            }
+    }
+
+    @Test
     fun redisBackendCreatesGeneratorAndJdbcStaysInactive() {
         val registry = SimpleMeterRegistry()
         val uri = "redis://${redis.host}:${redis.getMappedPort(6379)}"

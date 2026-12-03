@@ -29,9 +29,10 @@ class IdKitProperties {
     var generator: Generator = Generator()
     var jdbc: Jdbc = Jdbc()
     var redis: Redis = Redis()
+    var r2dbc: R2dbc = R2dbc()
     var jackson: Jackson = Jackson()
 
-    enum class Backend { JDBC, REDIS }
+    enum class Backend { JDBC, REDIS, R2DBC }
 
     class Metrics {
         var enabled: Boolean = true
@@ -80,6 +81,21 @@ class IdKitProperties {
         /** Optional Spring Bean name for the DataSource dedicated to IDKit. */
         var dataSourceBeanName: String? = null
     }
+
+    class R2dbc {
+        /** Creates the lease table, missing fencing column, and worker rows on startup when enabled. */
+        var autoInitialize: Boolean = false
+        /** Validates the managed table and worker rows at startup without changing schema. */
+        var validateSchema: Boolean = false
+        var dialect: R2dbcDialect = R2dbcDialect.POSTGRESQL
+        var tableName: String = "idkit_worker_lease"
+        /** Extra delay before another process may reuse a row, absorbing clock skew. */
+        var clockSkewAllowance: Duration = Duration.ofSeconds(1)
+        /** Optional Spring Bean name for the ConnectionFactory dedicated to IDKit. */
+        var connectionFactoryBeanName: String? = null
+    }
+
+    enum class R2dbcDialect { POSTGRESQL, MYSQL, MARIADB }
 
     class Redis {
         var uri: String = "redis://localhost:6379"

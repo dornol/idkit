@@ -16,6 +16,11 @@
       "description": "JDBC worker lease settings."
     },
     {
+      "name": "idkit.r2dbc",
+      "type": "io.github.dornol.idkit.spring.boot.IdKitProperties$R2dbc",
+      "description": "R2DBC worker lease settings (requires idkit-r2dbc)."
+    },
+    {
       "name": "idkit.redis",
       "type": "io.github.dornol.idkit.spring.boot.IdKitProperties$Redis",
       "description": "Redis worker lease settings."
@@ -27,7 +32,7 @@
     }
   ],
   "properties": [
-    { "name": "idkit.backend", "type": "java.lang.String", "description": "Lease backend: jdbc or redis." },
+    { "name": "idkit.backend", "type": "java.lang.String", "description": "Lease backend: jdbc, r2dbc, or redis." },
     { "name": "idkit.lease-namespace", "type": "java.lang.String", "description": "Optional service namespace isolating lease keys or tables on a shared backend." },
     { "name": "idkit.worker-count", "type": "java.lang.Integer", "defaultValue": 32, "description": "Number of worker IDs available for allocation." },
     { "name": "idkit.worker-id", "type": "java.lang.Integer", "description": "Optional fixed worker ID. When absent, the first available worker ID is leased." },
@@ -64,6 +69,12 @@
     { "name": "idkit.jdbc.table-name", "type": "java.lang.String", "defaultValue": "idkit_worker_lease", "description": "JDBC lease table name." },
     { "name": "idkit.jdbc.clock-skew-allowance", "type": "java.time.Duration", "defaultValue": "1s", "description": "Delay before reusing an expired JDBC lease row to absorb clock skew." },
     { "name": "idkit.jdbc.data-source-bean-name", "type": "java.lang.String", "description": "Optional Spring DataSource bean name dedicated to IDKit leases." },
+    { "name": "idkit.r2dbc.auto-initialize", "type": "java.lang.Boolean", "defaultValue": false, "description": "Create the R2DBC lease table and worker rows at startup." },
+    { "name": "idkit.r2dbc.validate-schema", "type": "java.lang.Boolean", "defaultValue": false, "description": "Validate the R2DBC lease table, fencing column, and worker rows at startup without changing schema." },
+    { "name": "idkit.r2dbc.dialect", "type": "java.lang.String", "defaultValue": "POSTGRESQL", "description": "R2DBC dialect." },
+    { "name": "idkit.r2dbc.table-name", "type": "java.lang.String", "defaultValue": "idkit_worker_lease", "description": "R2DBC lease table name." },
+    { "name": "idkit.r2dbc.clock-skew-allowance", "type": "java.time.Duration", "defaultValue": "1s", "description": "Delay before reusing an expired R2DBC lease row to absorb clock skew." },
+    { "name": "idkit.r2dbc.connection-factory-bean-name", "type": "java.lang.String", "description": "Optional Spring ConnectionFactory bean name dedicated to IDKit leases." },
     { "name": "idkit.redis.uri", "type": "java.lang.String", "defaultValue": "redis://localhost:6379", "description": "Redis URI." },
     { "name": "idkit.redis.key-prefix", "type": "java.lang.String", "defaultValue": "idkit:worker", "description": "Redis key prefix." },
     { "name": "idkit.jackson.enabled", "type": "java.lang.Boolean", "defaultValue": true, "description": "Register the idkit Jackson module (requires idkit-jackson) so @JsonStringId takes effect." },
@@ -72,9 +83,10 @@
     { "name": "idkit.web.enabled", "type": "java.lang.Boolean", "defaultValue": true, "description": "Register idkit formatters with Spring MVC / WebFlux: @EncodedId Long parameters and TypeID to TypeIdComponents binding." }
   ],
   "hints": [
-    { "name": "idkit.backend", "values": [{ "value": "jdbc" }, { "value": "redis" }] },
+    { "name": "idkit.backend", "values": [{ "value": "jdbc" }, { "value": "r2dbc" }, { "value": "redis" }] },
     { "name": "idkit.generator.type", "values": [{ "value": "snowflake" }, { "value": "flake" }, { "value": "uuid_v7" }, { "value": "ulid" }, { "value": "nanoid" }] },
     { "name": "idkit.generator.uuid-v7-counter-mode", "values": [{ "value": "MONOTONIC" }, { "value": "RANDOM" }] },
-    { "name": "idkit.jdbc.dialect", "values": [{ "value": "POSTGRESQL" }, { "value": "MYSQL" }, { "value": "MARIADB" }, { "value": "MSSQL" }, { "value": "ORACLE" }] }
+    { "name": "idkit.jdbc.dialect", "values": [{ "value": "POSTGRESQL" }, { "value": "MYSQL" }, { "value": "MARIADB" }, { "value": "MSSQL" }, { "value": "ORACLE" }] },
+    { "name": "idkit.r2dbc.dialect", "values": [{ "value": "POSTGRESQL" }, { "value": "MYSQL" }, { "value": "MARIADB" }] }
   ]
 }
