@@ -1,3 +1,5 @@
+import java.util.jar.JarFile
+
 plugins {
     kotlin("jvm") version "2.4.10"
     id("java")
@@ -23,7 +25,6 @@ dependencies {
     // alongside a validation engine (Spring/Quarkus/Hibernate Validator) get the annotations
     // on the classpath; users who don't incur no extra transitive dependency.
     compileOnly(jakartaValidationApi)
-    implementation(kotlin("stdlib-jdk8"))
     testImplementation(platform(libs.junitBom))
     testImplementation(libs.junitJupiter)
     testRuntimeOnly(libs.junitLauncher)
@@ -67,9 +68,12 @@ subprojects {
             csv.required.set(false)
         }
     }
-    tasks.matching { it.name == "check" }.configureEach {
-        dependsOn("jacocoTestReport")
-        dependsOn("jacocoTestCoverageVerification")
+    // idkit-bom (java-platform) has no code and no jacoco tasks.
+    pluginManager.withPlugin("java") {
+        tasks.named("check") {
+            dependsOn("jacocoTestReport")
+            dependsOn("jacocoTestCoverageVerification")
+        }
     }
     tasks.withType<org.gradle.testing.jacoco.tasks.JacocoCoverageVerification>().configureEach {
         violationRules {
@@ -84,6 +88,98 @@ subprojects {
     }
 }
 
+// Library modules published to Maven Central, each with the stable JPMS name its jar declares
+// through `Automatic-Module-Name` (without it the module name is derived from the jar file name).
+// `idkit-bom` reads this map for its constraints, so a new library module is added here only.
+val idkitLibraryModules: Map<String, String> = linkedMapOf(
+    ":" to "io.github.dornol.idkit",
+    ":idkit-jdbc" to "io.github.dornol.idkit.jdbc",
+    ":idkit-redis" to "io.github.dornol.idkit.redis",
+    ":idkit-jackson" to "io.github.dornol.idkit.jackson",
+    ":idkit-hibernate" to "io.github.dornol.idkit.hibernate",
+    ":idkit-spring-boot-autoconfigure" to "io.github.dornol.idkit.spring.boot.autoconfigure",
+    ":idkit-spring-boot-starter-jdbc" to "io.github.dornol.idkit.spring.boot.starter.jdbc",
+    ":idkit-spring-boot-starter-redis" to "io.github.dornol.idkit.spring.boot.starter.redis",
+)
+extra["idkitLibraryModules"] = idkitLibraryModules.keys.toList()
+
+allprojects {
+    val moduleName = idkitLibraryModules[path]
+    if (moduleName != null) {
+        tasks.withType<Jar>().matching { it.name == "jar" }.configureEach {
+            manifest { attributes("Automatic-Module-Name" to moduleName) }
+        }
+    }
+}
+
+// Checks every library jar against the JPMS rules for automatic modules: the manifest declares the
+// expected, legal module name, and no package appears in two jars (a split package makes the jars
+// unusable together on the module path).
+val verifyModuleNames by tasks.registering {
+    description = "Verifies the Automatic-Module-Name of every published jar and that no package is split."
+    group = "verification"
+    val jars = idkitLibraryModules.map { (path, moduleName) ->
+        moduleName to project(path).tasks.named<Jar>("jar").flatMap { it.archiveFile }
+    }
+    jars.forEach { (_, jar) -> inputs.file(jar) }
+    doLast {
+        val javaIdentifier = Regex("[A-Za-z_$][A-Za-z0-9_$]*")
+        val packageOwners = mutableMapOf<String, String>()
+        jars.forEach { (moduleName, jarFile) ->
+            val file = jarFile.get().asFile
+            check(moduleName.split('.').all { javaIdentifier.matches(it) }) { "'$moduleName' is not a legal module name" }
+            JarFile(file).use { jar ->
+                val declared = jar.manifest?.mainAttributes?.getValue("Automatic-Module-Name")
+                check(declared == moduleName) {
+                    "${file.name} declares Automatic-Module-Name '$declared', expected '$moduleName'"
+                }
+                check(jar.getEntry("module-info.class") == null) { "${file.name} must stay an automatic module" }
+                jar.entries().asSequence()
+                    .map { it.name }
+                    .filter { it.endsWith(".class") && !it.startsWith("META-INF/") && '/' in it }
+                    .map { it.substringBeforeLast('/').replace('/', '.') }
+                    .toSet()
+                    .forEach { pkg ->
+                        val owner = packageOwners.putIfAbsent(pkg, moduleName)
+                        check(owner == null) { "Package $pkg is split between $owner and $moduleName" }
+                    }
+            }
+        }
+        logger.lifecycle("Verified module names: ${jars.joinToString { it.first }}")
+    }
+}
+
+// The BOM must manage exactly the library modules, at the project version.
+val verifyBom by tasks.registering {
+    description = "Verifies that idkit-bom manages every published library module at the project version."
+    group = "verification"
+    val pom = project(":idkit-bom").tasks.named<GenerateMavenPom>("generatePomFileForMavenPublication")
+        .map { it.destination }
+    inputs.file(pom)
+    val expectedArtifacts = idkitLibraryModules.keys.map { path ->
+        if (path == ":") rootProject.name else path.removePrefix(":")
+    }
+    val expectedVersion = version.toString()
+    doLast {
+        val xml = pom.get().readText()
+        val managed = Regex("<dependencyManagement>(.*?)</dependencyManagement>", RegexOption.DOT_MATCHES_ALL)
+            .find(xml)?.groupValues?.get(1) ?: error("idkit-bom POM has no <dependencyManagement>")
+        fun String.tag(name: String) = Regex("<$name>(.*?)</$name>").find(this)?.groupValues?.get(1)
+        val actual = Regex("<dependency>(.*?)</dependency>", RegexOption.DOT_MATCHES_ALL).findAll(managed)
+            .map { it.groupValues[1] }
+            .map { dep ->
+                check(dep.tag("groupId") == "io.github.dornol") { "Unexpected group in idkit-bom: ${dep.tag("groupId")}" }
+                check(dep.tag("version") == expectedVersion) {
+                    "idkit-bom manages ${dep.tag("artifactId")} at ${dep.tag("version")}, expected $expectedVersion"
+                }
+                dep.tag("artifactId")!!
+            }
+            .toList()
+        check(actual.sorted() == expectedArtifacts.sorted()) { "idkit-bom manages $actual, expected $expectedArtifacts" }
+        logger.lifecycle("Verified idkit-bom constraints: ${actual.joinToString()}")
+    }
+}
+
 // Keep the optional Redis integration module covered by the root verification lifecycle.
 tasks.named("check") {
     dependsOn(":idkit-redis:check")
@@ -93,22 +189,14 @@ tasks.named("check") {
     dependsOn(":idkit-spring-boot-autoconfigure:check")
     dependsOn(":idkit-spring-boot-starter-jdbc:check")
     dependsOn(":idkit-spring-boot-starter-redis:check")
+    dependsOn(verifyModuleNames, verifyBom)
 }
 
 // Release workflow guard: fail before signing/uploading if a module silently drops out of the
 // Maven Central publication graph.
 tasks.register("verifyPublicationModules") {
     doLast {
-        val expected = listOf(
-            ":",
-            ":idkit-jdbc",
-            ":idkit-redis",
-            ":idkit-jackson",
-            ":idkit-hibernate",
-            ":idkit-spring-boot-autoconfigure",
-            ":idkit-spring-boot-starter-jdbc",
-            ":idkit-spring-boot-starter-redis",
-        )
+        val expected = idkitLibraryModules.keys + ":idkit-bom"
         val missingTasks = expected.filter { path ->
             project(path).tasks.findByName("publishMavenPublicationToMavenCentralRepository") == null
         }

@@ -46,11 +46,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `JdbcWorkerIdLeaseStore.acquireAny` gains `initializeSchema` (default `true`) to skip DDL when
   the schema is managed by migrations. The table DDL runs at most once per store, while missing
   worker rows are re-inserted on every attempt so rows removed at runtime are healed.
+- The core artifact depends on `kotlin-stdlib` instead of the empty, deprecated
+  `kotlin-stdlib-jdk8` relocation artifact.
 - Spring Boot: `idkit.backend` combined with a lease-less `idkit.generator.type` (UUID_V7, ULID,
   NANOID) now fails validation with a clear message.
 
 ### Added
 
+- New artifact `io.github.dornol:idkit-bom`: import it as a platform (Gradle) or with
+  `<scope>import</scope>` (Maven) and declare the idkit modules without versions, so all of them
+  stay on the same release.
+- Every jar declares a stable JPMS `Automatic-Module-Name` (`io.github.dornol.idkit`,
+  `io.github.dornol.idkit.jdbc`, `io.github.dornol.idkit.redis`, `io.github.dornol.idkit.jackson`,
+  `io.github.dornol.idkit.hibernate`, `io.github.dornol.idkit.spring.boot.autoconfigure`,
+  `io.github.dornol.idkit.spring.boot.starter.jdbc`, `io.github.dornol.idkit.spring.boot.starter.redis`).
+  Previously the module name was derived from the jar file name. The build verifies the names and
+  that no package is split across jars.
 - `RecoveringLeasedIdGenerator.create(...)` overload exposing `recoveryScheduler`,
   `recoveryRetryJitterMillis`, and `recoveryMaxRetryDelayMillis` to Java callers.
 - `UlidParser.canonicalize(ulid)` returns the canonical uppercase form of a valid ULID.
