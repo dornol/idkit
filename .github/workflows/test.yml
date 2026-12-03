@@ -64,6 +64,7 @@ jobs:
   # auto-configuration conditions at build time) and runs its smoke runner against real services.
   native-smoke:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -101,13 +102,15 @@ jobs:
         run: ./gradlew -p samples/spring-boot-consumer nativeCompile -PnativeBackend=${{ matrix.backend }} --no-daemon
 
       - name: Run native smoke check
+        # The smoke run takes well under a second; the timeout turns a hang on shutdown into a failure.
         run: |
-          samples/spring-boot-consumer/build/native/nativeCompile/idkit-spring-boot-consumer \
+          timeout 120 samples/spring-boot-consumer/build/native/nativeCompile/idkit-spring-boot-consumer \
             --spring.datasource.url=jdbc:postgresql://localhost:5432/idkit \
             --spring.datasource.username=idkit \
             --spring.jpa.hibernate.ddl-auto=create-drop \
             --idkit.backend=${{ matrix.backend }} \
             --idkit.jdbc.auto-initialize=true \
             --idkit.redis.uri=redis://localhost:6379 \
-            | tee native-smoke.log
+            2>&1 | tee native-smoke.log
+          test "${PIPESTATUS[0]}" -eq 0
           grep -q "IDKIT_SMOKE_OK backend=${{ matrix.backend }}" native-smoke.log

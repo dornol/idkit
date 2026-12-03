@@ -267,7 +267,10 @@ The Spring Boot integration works in GraalVM native images without extra hints; 
 consumer sample as a native image for both lease backends (see
 [`samples/spring-boot-consumer`](samples/spring-boot-consumer/README.md)). As with any Spring AOT
 build, properties that select auto-configurations (`idkit.backend`, `idkit.generator.type`, the
-`*.enabled` switches) are fixed when the image is built.
+`*.enabled` switches) are fixed when the image is built. With `idkit-redis` on Java 25, add
+`-H:+SharedArenaSupport` to the native build arguments: Lettuce's Netty frees direct buffers through
+shared memory arenas, and some GraalVM releases otherwise hang on shutdown (see the sample's
+`build.gradle.kts`).
 
 Generators that idkit creates (Snowflake/Flake with a lease backend, UUID v7, ULID) also report
 their [edge events](#edge-event-listener) to Micrometer, tagged `type=<idkit.generator.type>`:

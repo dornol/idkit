@@ -52,3 +52,12 @@ tasks.named<org.springframework.boot.gradle.tasks.aot.ProcessAot>("processAot") 
 // The smoke tests start Testcontainers in @DynamicPropertySource, which test AOT cannot evaluate at
 // build time; the native check is the smoke image above, so keep the JVM tests out of AOT.
 tasks.named("processTestAot") { enabled = false }
+
+// Netty 4.2 frees direct buffers through shared FFM arenas on Java 25+. Without this flag some
+// GraalVM releases kill the Lettuce event loop with UnsupportedFeatureError on shutdown, and the
+// process never exits (seen in CI with GraalVM for JDK 25.0.2).
+graalvmNative {
+    binaries.named("main") {
+        buildArgs.addAll("-H:+UnlockExperimentalVMOptions", "-H:+SharedArenaSupport", "-H:-UnlockExperimentalVMOptions")
+    }
+}
