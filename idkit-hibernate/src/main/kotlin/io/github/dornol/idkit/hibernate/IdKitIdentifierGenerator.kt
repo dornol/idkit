@@ -124,12 +124,13 @@ class IdKitIdentifierGenerator : BeforeExecutionGenerator, AnnotationBasedGenera
             else -> throw MappingException("@IdKitGenerated is not supported on ${member.javaClass.name} $member")
         }
 
+        // `Long::class.java` is the primitive `long` class; `javaObjectType` is `java.lang.Long`.
         fun boxed(type: Class<*>): Class<*> = if (type.isPrimitive) {
             when (type) {
-                java.lang.Long.TYPE -> java.lang.Long::class.java
-                java.lang.Integer.TYPE -> java.lang.Integer::class.java
-                java.lang.Short.TYPE -> java.lang.Short::class.java
-                java.lang.Byte.TYPE -> java.lang.Byte::class.java
+                Long::class.java -> Long::class.javaObjectType
+                Int::class.java -> Int::class.javaObjectType
+                Short::class.java -> Short::class.javaObjectType
+                Byte::class.java -> Byte::class.javaObjectType
                 else -> type
             }
         } else {

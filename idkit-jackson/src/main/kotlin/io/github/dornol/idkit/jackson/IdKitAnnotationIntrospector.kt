@@ -46,10 +46,11 @@ internal class IdKitAnnotationIntrospector : NopAnnotationIntrospector() {
         if (!a.hasAnnotation(JsonStringId::class.java)) return null
         val type = valueType(a)
         val raw = type.rawClass
+        // `Long::class.java` is the primitive `long` class; `javaObjectType` is `java.lang.Long`.
         return when {
-            raw == java.lang.Long.TYPE || raw == java.lang.Long::class.java -> IdShape.SCALAR
+            raw == Long::class.java || raw == Long::class.javaObjectType -> IdShape.SCALAR
             raw == LongArray::class.java -> IdShape.PRIMITIVE_ARRAY
-            type.isContainerType && type.contentType?.rawClass == java.lang.Long::class.java -> IdShape.CONTAINER
+            type.isContainerType && type.contentType?.rawClass == Long::class.javaObjectType -> IdShape.CONTAINER
             // Jackson wraps IllegalArgumentException from (de)serializer construction into an
             // InvalidDefinitionException naming the property.
             else -> throw IllegalArgumentException(

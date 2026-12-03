@@ -14,6 +14,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ./gradlew test --tests "io.github.dornol.idkit.flake.SnowflakeIdGeneratorTest"  # Run a single test class
 ./gradlew publish        # Publish to Maven Central (requires credentials in ~/.gradle/gradle.properties)
 ./gradlew updateKotlinAbi  # Regenerate api/*.api dumps after an intentional public API change (checked by `check`)
+dornguard check --changed --format agent  # Code quality policy in .dornguard.yml (kotlin, kotlin-review, format)
 ```
 
 On Windows, use `./gradlew.bat` instead of `./gradlew`.

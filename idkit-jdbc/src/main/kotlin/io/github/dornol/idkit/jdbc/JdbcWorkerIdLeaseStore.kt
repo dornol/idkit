@@ -1,16 +1,20 @@
 package io.github.dornol.idkit.jdbc
 
-import io.github.dornol.idkit.worker.WorkerIdLease
-import io.github.dornol.idkit.worker.WorkerIdLeaseStore
 import io.github.dornol.idkit.worker.LeaseClock
 import io.github.dornol.idkit.worker.SystemLeaseClock
-import javax.sql.DataSource
+import io.github.dornol.idkit.worker.WorkerIdLease
+import io.github.dornol.idkit.worker.WorkerIdLeaseStore
+import java.sql.Connection
+import java.sql.PreparedStatement
+import java.sql.SQLException
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ScheduledExecutorService
-import org.slf4j.LoggerFactory
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import javax.sql.DataSource
+import org.slf4j.LoggerFactory
 
 /**
  * JDBC-backed worker leases. ID generation never queries the database; only acquisition and the
@@ -52,7 +56,7 @@ class JdbcWorkerIdLeaseStore(
     private val closed = AtomicBoolean(false)
     /** Prevents a wall-clock rollback from extending a locally held lease. */
     private val effectiveClock = object : LeaseClock {
-        private val last = java.util.concurrent.atomic.AtomicLong(Long.MIN_VALUE)
+        private val last = AtomicLong(Long.MIN_VALUE)
         override fun millis(): Long = last.updateAndGet { maxOf(it, clock.millis()) }
     }
 
@@ -136,7 +140,7 @@ class JdbcWorkerIdLeaseStore(
                 dialect.addFencingTokenSql(tableName).takeIf { it.isNotBlank() }?.let {
                     try {
                         statement.execute(it)
-                    } catch (failure: java.sql.SQLException) {
+                    } catch (failure: SQLException) {
                         if (!dialect.isDuplicateFencingColumn(failure)) throw failure
                     }
                 }
@@ -476,7 +480,7 @@ class JdbcWorkerIdLeaseStore(
         activeLeases.toList().forEach { it.close() }
     }
 
-    private fun java.sql.Connection.prepareLeaseStatement(sql: String): java.sql.PreparedStatement =
+    private fun Connection.prepareLeaseStatement(sql: String): PreparedStatement =
         prepareStatement(sql).also { if (statementTimeoutSeconds > 0) it.queryTimeout = statementTimeoutSeconds }
 
 }

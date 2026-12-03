@@ -1,10 +1,12 @@
 package io.github.dornol.idkit.jdbc
 
+import java.sql.SQLException
+
 /** SQL fragments that differ between supported relational databases. */
 interface JdbcLeaseDialect {
     val createTableSql: String
     fun addFencingTokenSql(table: String): String
-    fun isDuplicateFencingColumn(ex: java.sql.SQLException): Boolean = false
+    fun isDuplicateFencingColumn(ex: SQLException): Boolean = false
     fun createValidatorTableSql(table: String): String
     fun acceptValidatorTokenSql(table: String): String
     fun fencedOperationSql(table: String): String
@@ -59,7 +61,7 @@ private object MySqlDialect : JdbcLeaseDialect {
     override fun fromTableSql(table: String) = table
     override fun addFencingTokenSql(table: String) =
         "ALTER TABLE $table ADD COLUMN fencing_token BIGINT NOT NULL DEFAULT 0"
-    override fun isDuplicateFencingColumn(ex: java.sql.SQLException) = ex.errorCode == 1060
+    override fun isDuplicateFencingColumn(ex: SQLException) = ex.errorCode == 1060
     override val lockSuffix = "FOR UPDATE"
     override fun createValidatorTableSql(table: String) = "CREATE TABLE IF NOT EXISTS $table (resource_key VARCHAR(512) PRIMARY KEY, fencing_token BIGINT NOT NULL) ENGINE=InnoDB"
     override fun acceptValidatorTokenSql(table: String) = "INSERT INTO $table (resource_key, fencing_token) VALUES (?, ?) ON DUPLICATE KEY UPDATE fencing_token = IF(VALUES(fencing_token) > fencing_token, VALUES(fencing_token), fencing_token)"

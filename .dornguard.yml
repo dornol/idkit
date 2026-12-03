@@ -1,0 +1,18 @@
+version: 1
+profiles: [kotlin, kotlin-review, format]
+
+ignore:
+  - path: idkit-jdbc/src/main/kotlin/io/github/dornol/idkit/jdbc/JdbcFencedOperationExecutor.kt
+    rule: kotlin.sql-injection
+    reason: "Only the table name is interpolated; it is checked against [A-Za-z_][A-Za-z0-9_]* in init and every value is a bound parameter."
+  - path: idkit-jdbc/src/main/kotlin/io/github/dornol/idkit/jdbc/JdbcFencingTokenValidator.kt
+    rule: kotlin.sql-injection
+    reason: "Only the table name is interpolated; it is checked against [A-Za-z_][A-Za-z0-9_]* in init and every value is a bound parameter."
+
+format:
+  # Valid Kotlin that the format engine's parser rejects: the `= []` collection literal in an
+  # annotation parameter default. The format engine does not honor partial_parsing_files
+  # (DornGuard 0.0.9), so these files skip only the formatting rules; the Kotlin rules still scan them.
+  exclude:
+    - src/main/kotlin/io/github/dornol/idkit/validation/ValidUlid.kt
+    - src/main/kotlin/io/github/dornol/idkit/validation/ValidUuidV7.kt
