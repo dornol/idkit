@@ -1,6 +1,5 @@
 [versions]
-junit = "5.10.0"
-junitPlatform = "1.10.0"
+junit = "6.0.3"
 micrometer = "1.14.13"
 testcontainers = "2.0.5"
 postgresql = "42.7.7"
@@ -10,8 +9,8 @@ mssql = "13.2.0.jre11"
 oracle = "23.26.2.0.0"
 lettuce = "7.6.0.RELEASE"
 springBoot = "4.0.10"
-hibernateValidator = "8.0.1.Final"
-expressly = "5.0.0"
+hibernateValidator = "9.0.3.Final"
+expressly = "6.0.0"
 slf4j = "2.0.17"
 jackson = "3.1.8"
 hibernate = "6.6.13.Final"
@@ -20,7 +19,7 @@ h2 = "2.3.232"
 [libraries]
 junitBom = { module = "org.junit:junit-bom", version.ref = "junit" }
 junitJupiter = { module = "org.junit.jupiter:junit-jupiter", version.ref = "junit" }
-junitLauncher = { module = "org.junit.platform:junit-platform-launcher", version.ref = "junitPlatform" }
+junitLauncher = { module = "org.junit.platform:junit-platform-launcher", version.ref = "junit" }
 micrometerCore = { module = "io.micrometer:micrometer-core", version.ref = "micrometer" }
 testcontainers = { module = "org.testcontainers:testcontainers", version.ref = "testcontainers" }
 postgresql = { module = "org.postgresql:postgresql", version.ref = "postgresql" }

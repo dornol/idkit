@@ -9,11 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking:** every module now requires **Java 17** or newer (Java 17 bytecode); the core,
+  `idkit-jdbc`, `idkit-redis`, and `idkit-hibernate` previously targeted Java 11. Applications still
+  on Java 11 should stay on 3.x.
 - **Breaking:** the Spring Boot modules (`idkit-spring-boot-autoconfigure`, the starters) require
   **Spring Boot 4.0+** (Spring Framework 7, Java 17) and no longer support Spring Boot 3. They are
   compiled against Boot 4.0 and verified with 4.2. `idkitHealthIndicator` is now a
   `org.springframework.boot.health.contributor.HealthIndicator` (Boot 4's health module). The core,
-  JDBC, Redis, and Hibernate modules keep their Java 11 baseline and do not depend on Spring.
+  JDBC, Redis, and Hibernate modules do not depend on Spring.
 - `idkit-redis` is now verified against Lettuce 6.8 (the version Spring Boot 4.0 manages) in
   addition to the 7.x line it is compiled against, so Boot 4.0 applications whose dependency
   management pins Lettuce 6.8 are covered.
