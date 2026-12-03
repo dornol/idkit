@@ -156,6 +156,23 @@ class JdbcAdditionalDialectIntegrationTest {
         }
 
         exerciseFencedOperationContention(dataSource, dialect, suffix)
+        exerciseMigrationSql(dataSource, dialect, suffix)
+    }
+
+    /** The migration script must apply to an empty schema, and again on top of itself. */
+    private fun exerciseMigrationSql(dataSource: DataSource, dialect: JdbcLeaseDialect, suffix: String) {
+        val table = "idkit_${suffix}_migrated"
+        val store = JdbcWorkerIdLeaseStore(dataSource = dataSource, scheduler = scheduler, dialect = dialect, tableName = table)
+        val statements = store.migrationSql(workerCount = 3, datacenterId = 4)
+        repeat(2) {
+            dataSource.connection.use { connection ->
+                statements.forEach { sql -> connection.createStatement().use { it.execute(sql) } }
+            }
+        }
+        store.validateSchema(workerCount = 3, datacenterId = 4)
+        val lease = store.acquireAny(workerCount = 3, datacenterId = 4, owner = "migrated", initializeSchema = false)
+        assertEquals(1L, lease.fencingToken)
+        lease.close()
     }
 
     /**

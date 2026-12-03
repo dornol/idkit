@@ -122,6 +122,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `idkit.heartbeat-interval`, which now only needs to be shorter than the lease TTL.
 
 ### Fixed
+- `JdbcWorkerIdLeaseStore.migrationSql` for MySQL and MariaDB no longer includes
+  `ALTER TABLE ... ADD COLUMN fencing_token`, which failed with a duplicate-column error on the
+  new table the script itself creates. `initialize` still upgrades tables from older versions.
 
 - Spring Boot: the JDBC/Redis lease and recovery metrics were never registered with the
   `MeterRegistry` that Spring Boot auto-configures, because the idkit metrics auto-configurations

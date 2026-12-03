@@ -105,7 +105,17 @@ val idkitLibraryModules: Map<String, String> = linkedMapOf(
 )
 extra["idkitLibraryModules"] = idkitLibraryModules.keys.toList()
 
+/**
+ * CI passes `-Didkit.requireIntegrationTests=true` so a missing Docker daemon fails the
+ * Docker-backed tests instead of skipping them. The flag reaches the Gradle JVM only; forward it
+ * to the test JVMs, where the tests read it.
+ */
+val requireIntegrationTests = providers.systemProperty("idkit.requireIntegrationTests").orElse("false")
+
 allprojects {
+    tasks.withType<Test>().configureEach {
+        systemProperty("idkit.requireIntegrationTests", requireIntegrationTests.get())
+    }
     val moduleName = idkitLibraryModules[path]
     if (moduleName != null) {
         tasks.withType<Jar>().matching { it.name == "jar" }.configureEach {
