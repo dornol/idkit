@@ -36,6 +36,9 @@ class IdKitProperties {
     class Metrics {
         var enabled: Boolean = true
         var prefix: String = "idkit.lease"
+
+        /** Name prefix of the generator event meters (clock regressions, sequence overflows, ...). */
+        var generatorPrefix: String = "idkit.generator"
     }
 
     class Recovery {

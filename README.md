@@ -8,6 +8,7 @@ Provided generators:
 - **UUID v7** (`java.util.UUID`) — RFC 9562 §6.2 Method 1 implementation with intra-millisecond monotonicity.
 - **ULID** (`String`, 26 chars) — Crockford Base32 encoded, lexicographically sortable, monotonic within a millisecond.
 - **NanoID** (`String`, 21 chars by default) — compact, URL-safe, cryptographically random. Not time-ordered — fills the "opaque public id" slot.
+- **TypeID** (`String`, e.g. `user_01h455vb4pex5vsknk084sn02q`) — [TypeID spec](https://github.com/jetify-com/typeid) v0.3: a type prefix plus a UUID v7 in lowercase Base32.
 - **JDBC / Redis worker leases** (optional modules) — automatic worker ID reservation with TTL,
   heartbeat, recovery, namespaces, and fencing tokens.
 
@@ -168,6 +169,7 @@ module com.example.app {
 | Standard UUID representation with time ordering | UUID v7 |
 | String IDs with lexicographic time ordering | ULID |
 | Short opaque public IDs | NanoID |
+| Public API IDs that name their entity type, time-ordered | TypeID |
 | Worker IDs shared across application instances | JDBC/Redis lease module |
 
 Use the local generators when each process can generate independently. Add a lease backend when
@@ -223,6 +225,7 @@ idkit:
   metrics:
     enabled: true
     prefix: idkit.lease
+    generator-prefix: idkit.generator
   health:
     enabled: true
   generator:
@@ -259,6 +262,13 @@ counters and the active-lease gauge are registered automatically. Both integrati
 disabled with `idkit.health.enabled: false` or `idkit.metrics.enabled: false`.
 Automatic recovery adds `idkit.lease.recovery.attempted`, `.succeeded`, `.failed`, and `.active`
 metrics when enabled.
+
+Generators that idkit creates (Snowflake/Flake with a lease backend, UUID v7, ULID) also report
+their [edge events](#edge-event-listener) to Micrometer, tagged `type=<idkit.generator.type>`:
+`idkit.generator.clock.regressions`, `idkit.generator.clock.regression.drift` (milliseconds),
+`idkit.generator.sequence.overflows`, and `idkit.generator.counter.borrows`. Rename them with
+`idkit.metrics.generator-prefix`. Define your own `IdGeneratorListener` bean to replace the Micrometer
+listener; `MicrometerIdGeneratorListener` can also be used directly outside auto-configuration.
 
 Set `idkit.jdbc.validate-schema: true` when migrations create the table. This checks the fencing
 column and expected worker rows without executing DDL. For migration tooling, call
@@ -474,6 +484,31 @@ idkit:
     uuid-v7-counter-mode: RANDOM # default: MONOTONIC
 ```
 
+### 6) TypeID (`String`)
+
+```kotlin
+import io.github.dornol.idkit.typeid.TypeIdGenerator
+import io.github.dornol.idkit.typeid.TypeIdParser
+
+val users = TypeIdGenerator("user")
+val id = users.nextId()                  // "user_01h455vb4pex5vsknk084sn02q"
+
+TypeIdParser.prefixOf(id)                // "user"
+TypeIdParser.uuidOf(id)                  // java.util.UUID (v7)
+TypeIdParser.timestampOf(id)             // Instant of the UUID v7
+TypeIdParser.isValid(id)                 // never throws
+TypeIdParser.encode("user", uuid)        // any UUID, e.g. one already stored in the database
+TypeIdParser.minIdAt("user", from)       // time-range bounds, like the other parsers
+```
+
+Follows [TypeID spec](https://github.com/jetify-com/typeid) v0.3: the prefix is up to 63 characters
+of `a-z` and `_`, starting and ending with a letter (an empty prefix gives a bare 26-character
+suffix); the suffix is the UUID in lowercase Crockford Base32 and must be lowercase. Ids with the
+same prefix sort lexicographically in creation order. A common pattern is to store the UUID in a
+`uuid` column (`TypeIdParser.uuidOf`) and expose the TypeID in the API (`TypeIdParser.encode`).
+Pass any `IdGenerator<UUID>` as the second constructor argument to change the UUID source. From Java:
+`IdKitGenerators.typeId("user")`.
+
 ## Parsers
 
 Each time-ordered generator has a matching parser that recovers the embedded metadata — useful for log correlation, incident triage, and debugging.
@@ -688,7 +723,17 @@ UlidParser.timestampOf(ulid)    // Instant
 UlidParser.toBytes(ulid)        // 16-byte big-endian binary form
 UlidParser.fromBytes(bytes16)   // re-encode binary back to the 26-char string
 UlidParser.isValid(ulid)        // cheap pre-check; never throws
+UlidParser.toUuid(ulid)         // java.util.UUID with the same 128 bits
+UlidParser.fromUuid(uuid)       // back to the canonical 26-char string
 ```
+
+`toUuid` / `fromUuid` let you keep ULIDs in a native `uuid` column (16 bytes instead of a
+26-character string) and show them as ULIDs at the edges. The result is a 128-bit container, not
+an RFC 9562 UUID (its version/variant bits hold ULID randomness). PostgreSQL compares `uuid` values
+as unsigned bytes, so the column keeps ULID order and `toUuid(UlidParser.minIdAt(from))` works as a
+range bound; `UUID.compareTo` (signed) and SQL Server `uniqueidentifier` do not preserve that order.
+A UUID v7 passed to `fromUuid` keeps its timestamp, since both formats start with the same 48-bit
+millisecond field.
 
 ### UUID v7
 
@@ -795,7 +840,7 @@ Companion factories: `testSnowflakeIdGenerator`, `testFlakeIdGenerator`, `testUl
 
 Install an optional `IdGeneratorListener` to observe rare, operationally-significant events. The default is `IdGeneratorListener.NOOP`, so generators with no listener pay zero cost.
 
-idkit intentionally does **not** take a dependency on Micrometer / OpenTelemetry / any metrics facade. Wire your own in ~5 lines:
+The core module intentionally does **not** take a dependency on Micrometer / OpenTelemetry / any metrics facade (Spring Boot users get Micrometer meters automatically, see [Spring Boot](#spring-boot)). Wire your own in ~5 lines:
 
 ```kotlin
 import io.github.dornol.idkit.IdGeneratorListener

@@ -1,9 +1,11 @@
 package io.github.dornol.idkit.spring.boot
 
 import io.github.dornol.idkit.IdGenerator
+import io.github.dornol.idkit.IdGeneratorListener
 import io.github.dornol.idkit.nanoid.NanoIdGenerator
 import io.github.dornol.idkit.ulid.UlidIdGenerator
 import io.github.dornol.idkit.uuidv7.UuidV7IdGenerator
+import org.springframework.beans.factory.ObjectProvider
 import org.springframework.boot.autoconfigure.AutoConfiguration
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
@@ -19,13 +21,19 @@ class LocalIdKitAutoConfiguration {
     @Bean
     @ConditionalOnProperty(prefix = "idkit.generator", name = ["type"], havingValue = "UUID_V7")
     @ConditionalOnMissingBean(IdGenerator::class)
-    fun uuidV7IdGenerator(properties: IdKitProperties): IdGenerator<java.util.UUID> =
-        UuidV7IdGenerator(counterMode = properties.generator.uuidV7CounterMode)
+    fun uuidV7IdGenerator(
+        properties: IdKitProperties,
+        listener: ObjectProvider<IdGeneratorListener>,
+    ): IdGenerator<java.util.UUID> = UuidV7IdGenerator(
+        listener = listener.idKitListener(),
+        counterMode = properties.generator.uuidV7CounterMode,
+    )
 
     @Bean
     @ConditionalOnProperty(prefix = "idkit.generator", name = ["type"], havingValue = "ULID")
     @ConditionalOnMissingBean(IdGenerator::class)
-    fun ulidIdGenerator(): IdGenerator<String> = UlidIdGenerator()
+    fun ulidIdGenerator(listener: ObjectProvider<IdGeneratorListener>): IdGenerator<String> =
+        UlidIdGenerator(listener = listener.idKitListener())
 
     @Bean
     @ConditionalOnProperty(prefix = "idkit.generator", name = ["type"], havingValue = "NANOID")

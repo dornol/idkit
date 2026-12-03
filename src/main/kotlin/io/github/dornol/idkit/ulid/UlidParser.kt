@@ -2,6 +2,7 @@ package io.github.dornol.idkit.ulid
 
 import io.github.dornol.idkit.epochMillisFloor
 import java.time.Instant
+import java.util.UUID
 
 /**
  * Utilities for inspecting and converting ULID strings.
@@ -52,6 +53,39 @@ object UlidParser {
         }
         return encodeUlid(ts, randomHi, randomLo)
     }
+
+    /**
+     * Converts [ulid] into a [UUID] carrying the same 128 bits: the 48-bit timestamp in the top of
+     * [UUID.getMostSignificantBits], followed by the 80-bit randomness. Use it to store ULIDs in a
+     * native `uuid` column such as PostgreSQL `uuid`.
+     *
+     * The conversion is lossless and [fromUuid] reverses it, but the result is a 128-bit
+     * container, not an RFC 9562 UUID: its version and variant bits hold ULID randomness.
+     *
+     * Ordering: PostgreSQL compares `uuid` values as unsigned bytes, so a `uuid` column keeps ULID
+     * generation order, and the bounds from [minIdAt] / [maxIdAt] can be converted with this
+     * function for range queries. [UUID.compareTo] compares *signed* longs and SQL Server orders
+     * `uniqueidentifier` by a different byte grouping, so neither preserves ULID order.
+     *
+     * @throws IllegalArgumentException if [ulid] is malformed.
+     * @since 4.0.0
+     */
+    @JvmStatic
+    fun toUuid(ulid: String): UUID = withDecodedUlid(ulid) { ts, hi, lo ->
+        UUID((ts shl 16) or hi, lo)
+    }
+
+    /**
+     * Encodes the 128 bits of [uuid] as a ULID string; the inverse of [toUuid].
+     *
+     * Every [UUID] maps to a valid ULID. For a UUID v7 the ULID timestamp equals the UUID's
+     * embedded Unix-millisecond timestamp, since both formats start with the same 48-bit field.
+     *
+     * @since 4.0.0
+     */
+    @JvmStatic
+    fun fromUuid(uuid: UUID): String =
+        encodeUlid(uuid.mostSignificantBits ushr 16, uuid.mostSignificantBits and 0xFFFFL, uuid.leastSignificantBits)
 
     /**
      * Returns `true` if [ulid] is a syntactically valid ULID string — 26 characters, all from

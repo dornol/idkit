@@ -40,6 +40,7 @@ public final class io/github/dornol/idkit/IdKitGenerators {
 	public static final fun nanoId (ILjava/lang/String;)Lio/github/dornol/idkit/nanoid/NanoIdGenerator;
 	public static final fun snowflake (II)Lio/github/dornol/idkit/flake/SnowflakeIdGenerator;
 	public static final fun snowflake (Lio/github/dornol/idkit/worker/WorkerIdLease;)Lio/github/dornol/idkit/worker/LeasedIdGenerator;
+	public static final fun typeId (Ljava/lang/String;)Lio/github/dornol/idkit/typeid/TypeIdGenerator;
 	public static final fun ulid ()Lio/github/dornol/idkit/ulid/UlidIdGenerator;
 	public static final fun uuidV7 ()Lio/github/dornol/idkit/uuidv7/UuidV7IdGenerator;
 	public static final fun uuidV7 (Lio/github/dornol/idkit/uuidv7/UuidV7CounterMode;)Lio/github/dornol/idkit/uuidv7/UuidV7IdGenerator;
@@ -190,6 +191,45 @@ public final class io/github/dornol/idkit/testing/TestGeneratorsKt {
 	public static synthetic fun testUuidV7IdGenerator$default (Lio/github/dornol/idkit/testing/TestClock;ILjava/lang/Object;)Lio/github/dornol/idkit/uuidv7/UuidV7IdGenerator;
 }
 
+public final class io/github/dornol/idkit/typeid/TypeIdComponents {
+	public fun <init> (Ljava/lang/String;Ljava/util/UUID;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/util/UUID;
+	public final fun copy (Ljava/lang/String;Ljava/util/UUID;)Lio/github/dornol/idkit/typeid/TypeIdComponents;
+	public static synthetic fun copy$default (Lio/github/dornol/idkit/typeid/TypeIdComponents;Ljava/lang/String;Ljava/util/UUID;ILjava/lang/Object;)Lio/github/dornol/idkit/typeid/TypeIdComponents;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getPrefix ()Ljava/lang/String;
+	public final fun getUuid ()Ljava/util/UUID;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/github/dornol/idkit/typeid/TypeIdGenerator : io/github/dornol/idkit/IdGenerator {
+	public fun <init> (Ljava/lang/String;)V
+	public fun <init> (Ljava/lang/String;Lio/github/dornol/idkit/IdGenerator;)V
+	public synthetic fun <init> (Ljava/lang/String;Lio/github/dornol/idkit/IdGenerator;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getPrefix ()Ljava/lang/String;
+	public synthetic fun nextId ()Ljava/lang/Object;
+	public fun nextId ()Ljava/lang/String;
+	public fun nextIds (I)Ljava/util/List;
+}
+
+public final class io/github/dornol/idkit/typeid/TypeIdParser : io/github/dornol/idkit/IdParser {
+	public static final field INSTANCE Lio/github/dornol/idkit/typeid/TypeIdParser;
+	public static final field MAX_PREFIX_LENGTH I
+	public synthetic fun decompose (Ljava/lang/Object;)Ljava/lang/Object;
+	public fun decompose (Ljava/lang/String;)Lio/github/dornol/idkit/typeid/TypeIdComponents;
+	public static final fun encode (Ljava/lang/String;Ljava/util/UUID;)Ljava/lang/String;
+	public synthetic fun isValid (Ljava/lang/Object;)Z
+	public fun isValid (Ljava/lang/String;)Z
+	public static final fun isValidPrefix (Ljava/lang/String;)Z
+	public static final fun maxIdAt (Ljava/lang/String;Ljava/time/Instant;)Ljava/lang/String;
+	public static final fun minIdAt (Ljava/lang/String;Ljava/time/Instant;)Ljava/lang/String;
+	public static final fun prefixOf (Ljava/lang/String;)Ljava/lang/String;
+	public static final fun timestampOf (Ljava/lang/String;)Ljava/time/Instant;
+	public static final fun uuidOf (Ljava/lang/String;)Ljava/util/UUID;
+}
+
 public class io/github/dornol/idkit/ulid/UlidIdGenerator : io/github/dornol/idkit/IdGenerator {
 	public fun <init> ()V
 	public fun <init> (Ljava/time/Clock;Lio/github/dornol/idkit/IdGeneratorListener;)V
@@ -205,11 +245,13 @@ public final class io/github/dornol/idkit/ulid/UlidParser {
 	public static final field INSTANCE Lio/github/dornol/idkit/ulid/UlidParser;
 	public final fun canonicalize (Ljava/lang/String;)Ljava/lang/String;
 	public final fun fromBytes ([B)Ljava/lang/String;
+	public static final fun fromUuid (Ljava/util/UUID;)Ljava/lang/String;
 	public final fun isValid (Ljava/lang/String;)Z
 	public static final fun maxIdAt (Ljava/time/Instant;)Ljava/lang/String;
 	public static final fun minIdAt (Ljava/time/Instant;)Ljava/lang/String;
 	public final fun timestampOf (Ljava/lang/String;)Ljava/time/Instant;
 	public final fun toBytes (Ljava/lang/String;)[B
+	public static final fun toUuid (Ljava/lang/String;)Ljava/util/UUID;
 }
 
 public final class io/github/dornol/idkit/uuidv7/UuidV7Components {

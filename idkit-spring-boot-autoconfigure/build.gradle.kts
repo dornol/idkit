@@ -47,6 +47,7 @@ dependencies {
     testImplementation("org.postgresql:postgresql")
     testImplementation(libs.lettuce)
     testImplementation("io.micrometer:micrometer-core")
+    testImplementation("org.springframework.boot:spring-boot-micrometer-metrics")
     testImplementation("org.junit.jupiter:junit-jupiter")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
     testImplementation("org.assertj:assertj-core")

@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-**idkit** is a Kotlin/JVM library providing thread-safe ID generators: Snowflake (Long), Flake (configurable Long), UUID v7, ULID, and NanoID. Published to Maven Central as `io.github.dornol:idkit`.
+**idkit** is a Kotlin/JVM library providing thread-safe ID generators: Snowflake (Long), Flake (configurable Long), UUID v7, ULID, NanoID, and TypeID. Published to Maven Central as `io.github.dornol:idkit`.
 
 ## Build Commands
 
@@ -37,6 +37,8 @@ Each time-ordered generator has a matching parser:
 - `FlakeIdParser` — decomposes a `Long` id into `FlakeComponents(timestamp, datacenterId, workerId, sequence)`. Has `FlakeIdParser.of(generator)` for mirroring a live generator's layout.
 - `UlidParser` (object) — `timestampOf`, `toBytes`, `fromBytes`, `isValid`. ULID encode/decode helpers live in `UlidCodec.kt` as package-internal top-level functions so the generator and parser share a single implementation.
 - `UuidV7Parser` (object) — `timestampOf` (strict v7 check) and `rawTimestampOf` (no version check).
+
+`TypeIdParser` (object, `IdParser<String, TypeIdComponents>`) implements TypeID spec v0.3. The suffix is the ULID bit layout in lowercase, so it reuses the internal `encodeUlid` / `withDecodedUlid` from `UlidCodec.kt`; `TypeIdGenerator` wraps any `IdGenerator<UUID>` (UUID v7 by default).
 
 NanoID deliberately has no parser: it is pure random and carries no recoverable metadata.
 
@@ -86,4 +88,4 @@ GitHub Actions workflow (`.github/workflows/maven-publish.yml`) triggers on vers
 
 - Source language is Kotlin; comments and documentation are in English.
 - Test method names use Kotlin backtick syntax with descriptive English phrases (e.g., `` `ids are strictly increasing and positive` ``).
-- Package structure: `io.github.dornol.idkit` with sub-packages `flake`, `uuidv7`, `ulid`, `nanoid`, `worker`, and `testing` (plus `jackson`, `hibernate`, `jdbc`, `redis`, `spring.boot` in their modules).
+- Package structure: `io.github.dornol.idkit` with sub-packages `flake`, `uuidv7`, `ulid`, `nanoid`, `typeid`, `validation`, `worker`, and `testing` (plus `jackson`, `hibernate`, `jdbc`, `redis`, `spring.boot` in their modules).
