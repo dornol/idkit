@@ -59,3 +59,55 @@ jobs:
 
       - name: Run Spring Boot consumer smoke tests
         run: ./gradlew -p samples/spring-boot-consumer test --no-daemon
+
+  # Builds the sample as a GraalVM native image (one per lease backend, since Spring AOT fixes the
+  # auto-configuration conditions at build time) and runs its smoke runner against real services.
+  native-smoke:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [jdbc, redis]
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: idkit
+          POSTGRES_USER: idkit
+          # Throwaway CI database: trust auth avoids committing even a dummy password.
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U idkit" --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up GraalVM
+        uses: graalvm/setup-graalvm@v1
+        with:
+          java-version: 25
+          distribution: graalvm-community
+          cache: gradle
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Build native image
+        run: ./gradlew -p samples/spring-boot-consumer nativeCompile -PnativeBackend=${{ matrix.backend }} --no-daemon
+
+      - name: Run native smoke check
+        run: |
+          samples/spring-boot-consumer/build/native/nativeCompile/idkit-spring-boot-consumer \
+            --spring.datasource.url=jdbc:postgresql://localhost:5432/idkit \
+            --spring.datasource.username=idkit \
+            --spring.jpa.hibernate.ddl-auto=create-drop \
+            --idkit.backend=${{ matrix.backend }} \
+            --idkit.jdbc.auto-initialize=true \
+            --idkit.redis.uri=redis://localhost:6379 \
+            | tee native-smoke.log
+          grep -q "IDKIT_SMOKE_OK backend=${{ matrix.backend }}" native-smoke.log

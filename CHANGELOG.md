@@ -53,6 +53,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The Spring Boot integration (JDBC and Redis leases, `idkit-hibernate`, `idkit-jackson`, metrics)
+  is verified in a GraalVM native image in CI; it needs no extra reachability metadata.
 - Spring Boot: generators created by idkit (Snowflake/Flake with a lease backend, UUID v7, ULID)
   publish their edge events to Micrometer as `idkit.generator.clock.regressions`,
   `idkit.generator.clock.regression.drift`, `idkit.generator.sequence.overflows`, and

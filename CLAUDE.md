@@ -84,6 +84,8 @@ All three parsers expose `minIdAt(instant)` / `maxIdAt(instant)` (slice-granular
 
 GitHub Actions workflow (`.github/workflows/maven-publish.yml`) triggers on version tags (`*.*.*`), builds and verifies with JDK 21 (Temurin, Java 17 toolchain), and publishes to Maven Central.
 
+`.github/workflows/test.yml` also has a `native-smoke` job: it builds `samples/spring-boot-consumer` as a GraalVM native image per lease backend (`-PnativeBackend=jdbc|redis`; Spring AOT freezes conditions at build time) and runs `NativeSmokeRunner` against PostgreSQL/Redis services. idkit ships no native hints because none are needed; if a change adds reflection or resources, this job is what catches it.
+
 ## Code Conventions
 
 - Source language is Kotlin; comments and documentation are in English.

@@ -263,6 +263,12 @@ disabled with `idkit.health.enabled: false` or `idkit.metrics.enabled: false`.
 Automatic recovery adds `idkit.lease.recovery.attempted`, `.succeeded`, `.failed`, and `.active`
 metrics when enabled.
 
+The Spring Boot integration works in GraalVM native images without extra hints; CI builds the
+consumer sample as a native image for both lease backends (see
+[`samples/spring-boot-consumer`](samples/spring-boot-consumer/README.md)). As with any Spring AOT
+build, properties that select auto-configurations (`idkit.backend`, `idkit.generator.type`, the
+`*.enabled` switches) are fixed when the image is built.
+
 Generators that idkit creates (Snowflake/Flake with a lease backend, UUID v7, ULID) also report
 their [edge events](#edge-event-listener) to Micrometer, tagged `type=<idkit.generator.type>`:
 `idkit.generator.clock.regressions`, `idkit.generator.clock.regression.drift` (milliseconds),
