@@ -11,7 +11,7 @@ version = rootProject.version
 repositories { mavenCentral() }
 
 /** Newest Hibernate line verified alongside the 6.6 compile baseline. */
-val hibernate7Version = "7.4.15.Final"
+val hibernate7Version = "6.6.59.Final"
 
 dependencies {
     api(project(":"))
