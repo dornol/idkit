@@ -51,7 +51,11 @@ val integrationTest by tasks.registering(Test::class) {
     shouldRunAfter(tasks.test)
 }
 
-/** Oldest Lettuce line verified: the one Spring Boot 4.0 manages (`lettuce.version` in its BOM). */
+/**
+ * Oldest Lettuce line verified: the one Spring Boot 4.0 manages (`lettuce.version` in its BOM).
+ * Pinned through `eachDependency` rather than a `group:name:version` string so Dependabot does not
+ * rewrite it to the version it bumps the compile dependency to.
+ */
 val oldestLettuceVersion = "6.8.2.RELEASE"
 
 // Re-run the integration tests with Lettuce forced down to the oldest supported line, so an
@@ -60,7 +64,9 @@ val oldestLettuceTestRuntime by configurations.creating {
     isCanBeConsumed = false
     isCanBeResolved = true
     extendsFrom(configurations.testImplementation.get(), configurations.testRuntimeOnly.get())
-    resolutionStrategy.force("io.lettuce:lettuce-core:$oldestLettuceVersion")
+    resolutionStrategy.eachDependency {
+        if (requested.group == "io.lettuce" && requested.name == "lettuce-core") useVersion(oldestLettuceVersion)
+    }
 }
 
 val integrationTestOldestLettuce by tasks.registering(Test::class) {

@@ -10,7 +10,11 @@ version = rootProject.version
 
 repositories { mavenCentral() }
 
-/** Newest Hibernate line verified alongside the 6.6 compile baseline. */
+/**
+ * Newest Hibernate line verified alongside the 6.6 compile baseline. Raise it by hand: it is pinned
+ * through `eachDependency` below rather than a `group:name:version` string, because Dependabot reads
+ * such strings as declarations of hibernate-core and rewrote this pin to the 6.6 baseline version.
+ */
 val hibernate7Version = "7.4.15.Final"
 
 dependencies {
@@ -39,7 +43,9 @@ val hibernate7TestRuntime by configurations.creating {
     isCanBeConsumed = false
     isCanBeResolved = true
     extendsFrom(configurations.testImplementation.get(), configurations.testRuntimeOnly.get())
-    resolutionStrategy.force("org.hibernate.orm:hibernate-core:$hibernate7Version")
+    resolutionStrategy.eachDependency {
+        if (requested.group == "org.hibernate.orm" && requested.name == "hibernate-core") useVersion(hibernate7Version)
+    }
 }
 
 val testHibernate7 by tasks.registering(Test::class) {
