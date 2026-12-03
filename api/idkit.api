@@ -1,9 +1,11 @@
 public abstract interface class io/github/dornol/idkit/IdGenerator {
+	public fun map (Ljava/util/function/Function;)Lio/github/dornol/idkit/IdGenerator;
 	public abstract fun nextId ()Ljava/lang/Object;
 	public fun nextIds (I)Ljava/util/List;
 }
 
 public final class io/github/dornol/idkit/IdGenerator$DefaultImpls {
+	public static fun map (Lio/github/dornol/idkit/IdGenerator;Ljava/util/function/Function;)Lio/github/dornol/idkit/IdGenerator;
 	public static fun nextIds (Lio/github/dornol/idkit/IdGenerator;I)Ljava/util/List;
 }
 
@@ -108,6 +110,7 @@ public class io/github/dornol/idkit/flake/FlakeIdGenerator : io/github/dornol/id
 	public final fun getTimestampDivisor ()J
 	public final fun getWorkerId ()I
 	public final fun getWorkerIdBits ()I
+	public fun map (Ljava/util/function/Function;)Lio/github/dornol/idkit/IdGenerator;
 	public final fun nextId ()Ljava/lang/Long;
 	public synthetic fun nextId ()Ljava/lang/Object;
 	public final fun nextIds (I)Ljava/util/List;
@@ -163,6 +166,7 @@ public final class io/github/dornol/idkit/nanoid/NanoIdGenerator : io/github/dor
 	public synthetic fun <init> (ILjava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun getAlphabet ()Ljava/lang/String;
 	public final fun getSize ()I
+	public fun map (Ljava/util/function/Function;)Lio/github/dornol/idkit/IdGenerator;
 	public synthetic fun nextId ()Ljava/lang/Object;
 	public fun nextId ()Ljava/lang/String;
 	public fun nextIds (I)Ljava/util/List;
@@ -225,6 +229,7 @@ public final class io/github/dornol/idkit/typeid/TypeIdGenerator : io/github/dor
 	public fun <init> (Ljava/lang/String;Lio/github/dornol/idkit/IdGenerator;)V
 	public synthetic fun <init> (Ljava/lang/String;Lio/github/dornol/idkit/IdGenerator;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun getPrefix ()Ljava/lang/String;
+	public fun map (Ljava/util/function/Function;)Lio/github/dornol/idkit/IdGenerator;
 	public synthetic fun nextId ()Ljava/lang/Object;
 	public fun nextId ()Ljava/lang/String;
 	public fun nextIds (I)Ljava/util/List;
@@ -246,12 +251,26 @@ public final class io/github/dornol/idkit/typeid/TypeIdParser : io/github/dornol
 	public static final fun uuidOf (Ljava/lang/String;)Ljava/util/UUID;
 }
 
+public class io/github/dornol/idkit/typeid/TypeIdType : io/github/dornol/idkit/IdGenerator {
+	public fun <init> (Ljava/lang/String;Ljava/util/function/Function;)V
+	public fun <init> (Ljava/lang/String;Ljava/util/function/Function;Lio/github/dornol/idkit/IdGenerator;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/util/function/Function;Lio/github/dornol/idkit/IdGenerator;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun fromUuid (Ljava/util/UUID;)Ljava/lang/Object;
+	public final fun getPrefix ()Ljava/lang/String;
+	public final fun isValid (Ljava/lang/String;)Z
+	public fun map (Ljava/util/function/Function;)Lio/github/dornol/idkit/IdGenerator;
+	public fun nextId ()Ljava/lang/Object;
+	public fun nextIds (I)Ljava/util/List;
+	public final fun parse (Ljava/lang/String;)Ljava/lang/Object;
+}
+
 public class io/github/dornol/idkit/ulid/UlidIdGenerator : io/github/dornol/idkit/IdGenerator {
 	public fun <init> ()V
 	public fun <init> (Ljava/time/Clock;Lio/github/dornol/idkit/IdGeneratorListener;)V
 	public synthetic fun <init> (Ljava/time/Clock;Lio/github/dornol/idkit/IdGeneratorListener;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	protected fun currentEpochMillis ()J
 	protected fun drawRandomness ()[J
+	public fun map (Ljava/util/function/Function;)Lio/github/dornol/idkit/IdGenerator;
 	public synthetic fun nextId ()Ljava/lang/Object;
 	public final fun nextId ()Ljava/lang/String;
 	public final fun nextIds (I)Ljava/util/List;
@@ -299,6 +318,7 @@ public class io/github/dornol/idkit/uuidv7/UuidV7IdGenerator : io/github/dornol/
 	public fun <init> (Ljava/time/Clock;Lio/github/dornol/idkit/IdGeneratorListener;Lio/github/dornol/idkit/uuidv7/UuidV7CounterMode;)V
 	public synthetic fun <init> (Ljava/time/Clock;Lio/github/dornol/idkit/IdGeneratorListener;Lio/github/dornol/idkit/uuidv7/UuidV7CounterMode;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	protected fun currentEpochMillis ()J
+	public fun map (Ljava/util/function/Function;)Lio/github/dornol/idkit/IdGenerator;
 	public synthetic fun nextId ()Ljava/lang/Object;
 	public final fun nextId ()Ljava/util/UUID;
 	public fun nextIds (I)Ljava/util/List;
@@ -436,6 +456,7 @@ public abstract interface class io/github/dornol/idkit/worker/LeaseRecoveryStatu
 public final class io/github/dornol/idkit/worker/LeasedIdGenerator : io/github/dornol/idkit/IdGenerator, java/lang/AutoCloseable {
 	public fun <init> (Lio/github/dornol/idkit/IdGenerator;Lio/github/dornol/idkit/worker/WorkerIdLease;)V
 	public fun close ()V
+	public fun map (Ljava/util/function/Function;)Lio/github/dornol/idkit/IdGenerator;
 	public fun nextId ()Ljava/lang/Object;
 	public fun nextIds (I)Ljava/util/List;
 }
@@ -461,6 +482,7 @@ public final class io/github/dornol/idkit/worker/RecoveringLeasedIdGenerator : i
 	public fun getRecoveryAttempts ()J
 	public fun getRecoveryFailures ()J
 	public fun isRecovering ()Z
+	public fun map (Ljava/util/function/Function;)Lio/github/dornol/idkit/IdGenerator;
 	public fun nextId ()Ljava/lang/Object;
 	public fun nextIds (I)Ljava/util/List;
 }

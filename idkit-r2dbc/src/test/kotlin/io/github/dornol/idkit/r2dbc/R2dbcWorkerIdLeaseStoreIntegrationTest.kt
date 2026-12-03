@@ -1,0 +1,614 @@
+package io.github.dornol.idkit.r2dbc
+
+import io.github.dornol.idkit.flake.SnowflakeIdGenerator
+import io.github.dornol.idkit.worker.LeaseClock
+import io.github.dornol.idkit.worker.LeasedIdGenerator
+import io.github.dornol.idkit.worker.WorkerIdLease
+import io.r2dbc.spi.Connection
+import io.r2dbc.spi.ConnectionFactories
+import io.r2dbc.spi.ConnectionFactory
+import io.r2dbc.spi.ConnectionFactoryMetadata
+import io.r2dbc.spi.R2dbcNonTransientResourceException
+import org.junit.jupiter.api.AfterAll
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.junit.jupiter.api.BeforeAll
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.TestInstance
+import org.junit.jupiter.api.assertThrows
+import org.reactivestreams.Publisher
+import org.testcontainers.DockerClientFactory
+import org.testcontainers.containers.GenericContainer
+import org.testcontainers.containers.wait.strategy.Wait
+import org.testcontainers.utility.DockerImageName
+import reactor.core.publisher.Flux
+import reactor.core.publisher.Mono
+import java.time.Duration
+import java.util.concurrent.Callable
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+
+class PostgresR2dbcWorkerIdLeaseStoreIntegrationTest : R2dbcWorkerIdLeaseStoreContract() {
+    override val dialect = R2dbcLeaseDialect.POSTGRESQL
+
+    override fun startDatabase(): String {
+        val container = start(
+            GenericContainer(DockerImageName.parse("postgres:16-alpine"))
+                .withEnv("POSTGRES_DB", "idkit")
+                .withEnv("POSTGRES_USER", "idkit")
+                .withEnv("POSTGRES_PASSWORD", "idkit")
+                .withExposedPorts(5432)
+                .waitingFor(Wait.forLogMessage(".*database system is ready to accept connections.*", 2)),
+        )
+        return "r2dbc:postgresql://idkit:idkit@${container.host}:${container.getMappedPort(5432)}/idkit"
+    }
+}
+
+class MySqlR2dbcWorkerIdLeaseStoreIntegrationTest : R2dbcWorkerIdLeaseStoreContract() {
+    override val dialect = R2dbcLeaseDialect.MYSQL
+
+    override fun startDatabase(): String {
+        val container = start(
+            GenericContainer(DockerImageName.parse("mysql:8.4"))
+                .withEnv("MYSQL_DATABASE", "idkit")
+                .withEnv("MYSQL_USER", "idkit")
+                .withEnv("MYSQL_PASSWORD", "idkit")
+                .withEnv("MYSQL_ROOT_PASSWORD", "root")
+                .withExposedPorts(3306)
+                .waitingFor(Wait.forLogMessage(".*port: 3306(\\s.*)?", 1)),
+        )
+        return "r2dbc:mysql://idkit:idkit@${container.host}:${container.getMappedPort(3306)}/idkit"
+    }
+}
+
+class MariaDbR2dbcWorkerIdLeaseStoreIntegrationTest : R2dbcWorkerIdLeaseStoreContract() {
+    override val dialect = R2dbcLeaseDialect.MARIADB
+
+    override fun startDatabase(): String {
+        val container = start(
+            GenericContainer(DockerImageName.parse("mariadb:11.8"))
+                .withEnv("MARIADB_DATABASE", "idkit")
+                .withEnv("MARIADB_USER", "idkit")
+                .withEnv("MARIADB_PASSWORD", "idkit")
+                .withEnv("MARIADB_ROOT_PASSWORD", "root")
+                .withExposedPorts(3306)
+                .waitingFor(Wait.forLogMessage(".*port: 3306(\\s.*)?", 1)),
+        )
+        return "r2dbc:mariadb://idkit:idkit@${container.host}:${container.getMappedPort(3306)}/idkit"
+    }
+}
+
+/** The lease behavior every supported database must provide; one subclass per dialect. */
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+abstract class R2dbcWorkerIdLeaseStoreContract {
+    protected abstract val dialect: R2dbcLeaseDialect
+
+    /** Starts the database and returns its R2DBC URL. */
+    protected abstract fun startDatabase(): String
+
+    private val containers = mutableListOf<GenericContainer<*>>()
+    protected lateinit var connectionFactory: ConnectionFactory
+    private lateinit var scheduler: ScheduledExecutorService
+    private val tableCounter = AtomicInteger()
+
+    protected fun start(container: GenericContainer<*>): GenericContainer<*> {
+        container.start()
+        containers += container
+        return container
+    }
+
+    @BeforeAll
+    fun startContainer() {
+        val available = runCatching { DockerClientFactory.instance().isDockerAvailable }.getOrDefault(false)
+        if (!available && System.getProperty("idkit.requireIntegrationTests").toBoolean()) {
+            error("Docker is required for R2DBC integration tests")
+        }
+        assumeTrue(available, "Docker is unavailable; skipping R2DBC integration tests")
+        connectionFactory = ConnectionFactories.get(startDatabase())
+        scheduler = Executors.newScheduledThreadPool(4)
+    }
+
+    @AfterAll
+    fun stopContainer() {
+        if (::scheduler.isInitialized) scheduler.shutdownNow()
+        containers.asReversed().forEach { it.stop() }
+    }
+
+    /** A fresh table per test, so tests never share rows. */
+    private fun newTable() = "idkit_r2dbc_lease_${tableCounter.incrementAndGet()}"
+
+    private fun store(
+        table: String = newTable(),
+        factory: ConnectionFactory = connectionFactory,
+        clock: LeaseClock? = null,
+        metrics: R2dbcLeaseMetrics = NoopR2dbcLeaseMetrics,
+        failureListener: R2dbcLeaseFailureListener = R2dbcLeaseFailureListener { _, _, _ -> },
+        clockSkewAllowanceMillis: Long = 1_000L,
+        heartbeatIntervalMillis: Long? = null,
+        operationTimeout: Duration = Duration.ofSeconds(5),
+        scheduler: ScheduledExecutorService = this.scheduler,
+    ) = if (clock == null) {
+        R2dbcWorkerIdLeaseStore(
+            connectionFactory = factory, scheduler = scheduler, dialect = dialect, tableName = table,
+            failureListener = failureListener, metrics = metrics,
+            clockSkewAllowanceMillis = clockSkewAllowanceMillis, operationTimeout = operationTimeout,
+            heartbeatIntervalMillis = heartbeatIntervalMillis,
+        )
+    } else {
+        R2dbcWorkerIdLeaseStore(
+            connectionFactory = factory, scheduler = scheduler, dialect = dialect, tableName = table,
+            failureListener = failureListener, metrics = metrics, clock = clock,
+            clockSkewAllowanceMillis = clockSkewAllowanceMillis, operationTimeout = operationTimeout,
+            heartbeatIntervalMillis = heartbeatIntervalMillis,
+        )
+    }
+
+    /** Runs raw SQL outside the store and returns the affected row count. */
+    private fun sql(statement: String): Long = Mono.usingWhen(
+        Mono.from<Connection>(connectionFactory.create()),
+        { connection ->
+            Flux.from(connection.createStatement(statement).execute())
+                .flatMap { Mono.from(it.rowsUpdated) }
+                .reduce(0L) { a, b -> a + b }
+        },
+        { connection -> connection.close() },
+    ).block(Duration.ofSeconds(10))!!
+
+    private fun eventually(timeoutMillis: Long = 5_000, condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + timeoutMillis
+        while (System.currentTimeMillis() < deadline) {
+            if (condition()) return
+            Thread.sleep(20)
+        }
+        assertTrue(condition(), "condition not met within $timeoutMillis ms")
+    }
+
+    /** A factory that fails every new connection while [failing] is set. */
+    private fun failingFactory(failing: AtomicBoolean) = object : ConnectionFactory {
+        override fun create(): Publisher<out Connection> =
+            if (failing.get()) Mono.error(R2dbcNonTransientResourceException("injected connection failure"))
+            else connectionFactory.create()
+
+        override fun getMetadata(): ConnectionFactoryMetadata = connectionFactory.metadata
+    }
+
+    private class CountingMetrics : R2dbcLeaseMetrics {
+        val acquired = AtomicInteger()
+        val acquisitionFailed = AtomicInteger()
+        val heartbeatSucceeded = AtomicInteger()
+        val heartbeatFailed = AtomicInteger()
+        val released = AtomicInteger()
+        val active = AtomicInteger(-1)
+        override fun acquired() { acquired.incrementAndGet() }
+        override fun acquisitionFailed() { acquisitionFailed.incrementAndGet() }
+        override fun heartbeatSucceeded() { heartbeatSucceeded.incrementAndGet() }
+        override fun heartbeatFailed() { heartbeatFailed.incrementAndGet() }
+        override fun released() { released.incrementAndGet() }
+        override fun activeLeases(count: Int) { active.set(count) }
+    }
+
+    // --- Schema --------------------------------------------------------------------------------
+
+    @Test
+    fun `initialize creates the table and rows and is idempotent`() {
+        val store = store()
+        store.initialize(4, 1)
+        store.initialize(4, 1)
+        store.validateSchema(4, 1)
+        assertNotNull(store.inspect(3, 1))
+        assertNull(store.inspect(4, 1))
+    }
+
+    @Test
+    fun `validateSchema fails on missing rows or a missing table`() {
+        val table = newTable()
+        val store = store(table)
+        assertThrows<RuntimeException> { store.validateSchema(2, 0) }
+        store.initialize(2, 0)
+        val failure = assertThrows<IllegalStateException> { store.validateSchema(3, 0) }
+        assertTrue(failure.message!!.contains("found 2"), failure.message)
+    }
+
+    @Test
+    fun `migrationSql creates a schema that validates`() {
+        val table = newTable()
+        val store = store(table)
+        val statements = store.migrationSql(3, 5)
+        statements.forEach(::sql)
+        // A migration tool may re-run the script against an existing schema.
+        statements.filterNot { it.startsWith("ALTER") }.forEach(::sql)
+        store.validateSchema(3, 5)
+        store.tryAcquire(2, 5, "migrated", 5_000)!!.close()
+    }
+
+    @Test
+    fun `initialize adds the fencing column to a table from an older idkit`() {
+        val table = newTable()
+        sql(
+            "CREATE TABLE $table (datacenter_id INTEGER NOT NULL, worker_id INTEGER NOT NULL, " +
+                "owner_token VARCHAR(512), lease_until BIGINT, PRIMARY KEY (datacenter_id, worker_id))",
+        )
+        val store = store(table)
+        store.initialize(1, 0)
+        store.initialize(1, 0)
+        val lease = store.tryAcquire(0, 0, "upgraded", 5_000)!!
+        assertEquals(1L, lease.fencingToken)
+        lease.close()
+    }
+
+    // --- Acquisition ---------------------------------------------------------------------------
+
+    @Test
+    fun `acquire is exclusive and the fencing token grows with every owner`() {
+        val store = store()
+        store.initialize(1, 0)
+        val first = store.tryAcquire(0, 0, "first", 5_000)!!
+        assertNull(store.tryAcquire(0, 0, "second", 5_000))
+        assertEquals(1L, first.fencingToken)
+        first.close()
+        val second = store.tryAcquire(0, 0, "second", 5_000)!!
+        assertEquals(2L, second.fencingToken)
+        assertEquals("second", store.inspect(0, 0)!!.owner)
+        second.close()
+    }
+
+    @Test
+    fun `tryAcquire returns null for a missing row`() {
+        val store = store()
+        store.initialize(1, 0)
+        assertNull(store.tryAcquire(5, 0, "missing", 5_000))
+    }
+
+    @Test
+    fun `concurrent acquisition assigns each worker to at most one owner`() {
+        val store = store()
+        store.initialize(4, 0)
+        val pool = Executors.newFixedThreadPool(8)
+        try {
+            val results = pool.invokeAll((0 until 8).map { index ->
+                Callable { runCatching { store.acquireAny(4, 0, "owner-$index", 10_000) }.getOrNull() }
+            }).map { it.get(30, TimeUnit.SECONDS) }
+            val leases = results.filterNotNull()
+            assertEquals(4, leases.size)
+            assertEquals(4, leases.map { it.workerId }.toSet().size)
+            leases.forEach(WorkerIdLease::close)
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `acquireAny retries until an occupied worker is released`() {
+        val store = store()
+        store.initialize(1, 0)
+        val occupied = store.tryAcquire(0, 0, "occupied", 10_000)!!
+        scheduler.schedule({ occupied.close() }, 150, TimeUnit.MILLISECONDS)
+        val acquired = store.acquireAny(
+            workerCount = 1, owner = "retrying", ttlMillis = 5_000,
+            acquisitionAttempts = 10, acquisitionRetryDelayMillis = 100,
+        )
+        assertEquals("retrying", store.inspect(0, 0)!!.owner)
+        acquired.close()
+    }
+
+    @Test
+    fun `acquireAny without schema initialization fails on a missing table`() {
+        val store = store()
+        val failure = assertThrows<IllegalStateException> {
+            store.acquireAny(workerCount = 1, owner = "no-ddl", initializeSchema = false)
+        }
+        assertNotNull(failure.cause)
+    }
+
+    @Test
+    fun `acquireAny re-creates worker rows removed at runtime`() {
+        val table = newTable()
+        val store = store(table)
+        store.acquireAny(workerCount = 2, owner = "first").close()
+        sql("DELETE FROM $table")
+        val lease = store.acquireAny(workerCount = 2, owner = "healed")
+        assertEquals(0, lease.workerId)
+        lease.close()
+    }
+
+    @Test
+    fun `an expired lease can be taken over and the stale owner cannot release it`() {
+        val table = newTable()
+        val now = AtomicLong(1_000_000L)
+        val clock = LeaseClock { now.get() }
+        val staleStore = store(table, clock = clock, clockSkewAllowanceMillis = 0, heartbeatIntervalMillis = 999)
+        staleStore.initialize(1, 0)
+        val stale = staleStore.tryAcquire(0, 0, "stale", 1_000)!!
+        val newStore = store(table, clock = LeaseClock { now.get() + 5_000 }, clockSkewAllowanceMillis = 0)
+        val fresh = newStore.tryAcquire(0, 0, "fresh", 30_000)!!
+        assertEquals(stale.fencingToken + 1, fresh.fencingToken)
+        stale.close()
+        assertEquals("fresh", newStore.inspect(0, 0)!!.owner)
+        fresh.close()
+    }
+
+    @Test
+    fun `the clock skew allowance delays takeover of an expired lease`() {
+        val table = newTable()
+        val now = AtomicLong(1_000_000L)
+        val holder = store(table, clock = { now.get() }, heartbeatIntervalMillis = 999)
+        holder.initialize(1, 0)
+        holder.tryAcquire(0, 0, "holder", 1_000)!!
+        val contender = store(table, clock = { now.get() + 1_500 }, clockSkewAllowanceMillis = 1_000)
+        assertNull(contender.tryAcquire(0, 0, "contender", 1_000))
+        val late = store(table, clock = { now.get() + 2_500 }, clockSkewAllowanceMillis = 1_000)
+        late.tryAcquire(0, 0, "late", 1_000)!!.close()
+    }
+
+    // --- Heartbeat -----------------------------------------------------------------------------
+
+    @Test
+    fun `heartbeat keeps the lease alive beyond its initial TTL`() {
+        val store = store()
+        store.initialize(1, 0)
+        val lease = store.tryAcquire(0, 0, "heartbeat", 900)!!
+        Thread.sleep(1_500)
+        assertTrue(lease.isValid)
+        assertNull(store.tryAcquire(0, 0, "other", 900))
+        lease.close()
+    }
+
+    @Test
+    fun `a renewal that does not change the row keeps the lease`() {
+        // A frozen clock makes every renewal write the same lease_until. MySQL-family drivers can
+        // report such an UPDATE as zero changed rows; that must not read as a lost lease.
+        val metrics = CountingMetrics()
+        val store = store(clock = { 5_000_000L }, metrics = metrics, heartbeatIntervalMillis = 25)
+        store.initialize(1, 0)
+        val lease = store.tryAcquire(0, 0, "frozen", 60_000)!!
+        eventually { metrics.heartbeatSucceeded.get() >= 4 }
+        assertTrue(lease.isValid)
+        assertEquals(0, metrics.heartbeatFailed.get())
+        lease.close()
+    }
+
+    @Test
+    fun `ownership loss invalidates the lease on the first heartbeat`() {
+        val table = newTable()
+        val failures = CopyOnWriteArrayList<Throwable>()
+        val store = store(
+            table,
+            failureListener = { _, _, cause -> failures += cause },
+            heartbeatIntervalMillis = 50,
+        )
+        store.initialize(1, 0)
+        val lease = store.tryAcquire(0, 0, "victim", 30_000)!!
+        sql("UPDATE $table SET owner_token = 'thief:token' WHERE worker_id = 0")
+        eventually { !lease.isValid }
+        Thread.sleep(200)
+        assertEquals(1, failures.size)
+        assertTrue(failures.single().message!!.contains("lost"), failures.single().message)
+        lease.close()
+        assertEquals("thief", store.inspect(0, 0)!!.owner)
+    }
+
+    @Test
+    fun `a removed row invalidates the lease`() {
+        val table = newTable()
+        val store = store(table, heartbeatIntervalMillis = 50)
+        store.initialize(1, 0)
+        val lease = store.tryAcquire(0, 0, "removed", 30_000)!!
+        sql("DELETE FROM $table")
+        eventually { !lease.isValid }
+        lease.close()
+    }
+
+    @Test
+    fun `heartbeat tolerates a transient outage until the local deadline`() {
+        val failing = AtomicBoolean(false)
+        val failures = CopyOnWriteArrayList<Throwable>()
+        val store = store(
+            factory = failingFactory(failing),
+            failureListener = { _, _, cause -> failures += cause },
+            heartbeatIntervalMillis = 100,
+        )
+        store.initialize(1, 0)
+        val lease = store.tryAcquire(0, 0, "outage", 1_500)!!
+        failing.set(true)
+        Thread.sleep(500)
+        assertTrue(lease.isValid, "a transient failure must not invalidate the lease before its deadline")
+        assertTrue(failures.isEmpty())
+        eventually(timeoutMillis = 3_000) { !lease.isValid }
+        assertEquals(1, failures.size)
+        failing.set(false)
+        lease.close()
+    }
+
+    @Test
+    fun `a recovered backend resumes renewal`() {
+        val failing = AtomicBoolean(false)
+        val metrics = CountingMetrics()
+        val store = store(factory = failingFactory(failing), metrics = metrics, heartbeatIntervalMillis = 100)
+        store.initialize(1, 0)
+        val lease = store.tryAcquire(0, 0, "flaky", 2_000)!!
+        failing.set(true)
+        eventually { metrics.heartbeatFailed.get() >= 2 }
+        failing.set(false)
+        val succeededBefore = metrics.heartbeatSucceeded.get()
+        eventually { metrics.heartbeatSucceeded.get() > succeededBefore }
+        Thread.sleep(2_200)
+        assertTrue(lease.isValid)
+        lease.close()
+    }
+
+    @Test
+    fun `the lease becomes invalid locally once its deadline passes`() {
+        val now = AtomicLong(System.currentTimeMillis())
+        val store = store(clock = { now.get() }, heartbeatIntervalMillis = 999)
+        store.initialize(1, 0)
+        val lease = store.tryAcquire(0, 0, "deadline", 1_000)!!
+        assertTrue(lease.isValid)
+        now.addAndGet(1_001)
+        assertFalse(lease.isValid)
+        assertEquals(0L, lease.remainingTtlMillis)
+        lease.close()
+    }
+
+    @Test
+    fun `a backward wall clock cannot extend a local lease`() {
+        val now = AtomicLong(10_000L)
+        val store = store(clock = { now.get() }, heartbeatIntervalMillis = 999)
+        store.initialize(1, 0)
+        val lease = store.tryAcquire(0, 0, "rollback", 1_000)!!
+        now.set(9_000L)
+        assertTrue(lease.isValid)
+        now.set(11_001L)
+        assertFalse(lease.isValid)
+        lease.close()
+    }
+
+    // --- Release and close ---------------------------------------------------------------------
+
+    @Test
+    fun `inspect reports ownership and release`() {
+        val store = store()
+        store.initialize(1, 0)
+        assertFalse(store.inspect(0, 0)!!.isHeld)
+        val lease = store.tryAcquire(0, 0, "inspect", 5_000)!!
+        val held = store.inspect(0, 0)!!
+        assertTrue(held.isHeld)
+        assertEquals("inspect", held.owner)
+        assertNotNull(held.tokenFingerprint)
+        assertTrue(held.remainingTtlMillis > 0)
+        assertEquals(1L, held.fencingToken)
+        lease.close()
+        lease.close()
+        val released = store.inspect(0, 0)!!
+        assertFalse(released.isHeld)
+        assertNull(released.owner)
+        assertEquals(1L, released.fencingToken)
+    }
+
+    @Test
+    fun `closing the store releases every lease and rejects later calls`() {
+        val metrics = CountingMetrics()
+        val store = store(metrics = metrics)
+        store.initialize(2, 0)
+        val first = store.tryAcquire(0, 0, "a", 30_000)!!
+        val second = store.tryAcquire(1, 0, "b", 30_000)!!
+        assertEquals(2, metrics.active.get())
+        store.close()
+        store.close()
+        assertFalse(first.isValid)
+        assertFalse(second.isValid)
+        assertEquals(2, metrics.released.get())
+        assertEquals(0, metrics.active.get())
+        assertFalse(store.inspect(0, 0)!!.isHeld)
+        assertThrows<IllegalStateException> { store.tryAcquire(0, 0, "late", 1_000) }
+        assertThrows<IllegalStateException> { store.initialize(1, 0) }
+    }
+
+    @Test
+    fun `a failed heartbeat registration releases the acquired row`() {
+        val stopped = Executors.newSingleThreadScheduledExecutor().also { it.shutdown() }
+        val table = newTable()
+        store(table).initialize(1, 0)
+        val metrics = CountingMetrics()
+        val store = store(table, scheduler = stopped, metrics = metrics)
+        assertThrows<RuntimeException> { store.tryAcquire(0, 0, "rejected", 5_000) }
+        assertFalse(store.inspect(0, 0)!!.isHeld)
+        assertEquals(1, metrics.acquisitionFailed.get())
+        assertEquals(0, metrics.acquired.get())
+    }
+
+    // --- Metrics, timeouts, generators ---------------------------------------------------------
+
+    @Test
+    fun `metrics follow acquisition, renewal, and release`() {
+        val metrics = CountingMetrics()
+        val store = store(metrics = metrics, heartbeatIntervalMillis = 50)
+        store.initialize(1, 0)
+        val lease = store.tryAcquire(0, 0, "metered", 30_000)!!
+        assertNull(store.tryAcquire(0, 0, "blocked", 30_000))
+        assertEquals(1, metrics.acquired.get())
+        assertEquals(1, metrics.acquisitionFailed.get())
+        assertEquals(1, metrics.active.get())
+        eventually { metrics.heartbeatSucceeded.get() >= 2 }
+        lease.close()
+        assertEquals(1, metrics.released.get())
+        assertEquals(0, metrics.active.get())
+    }
+
+    @Test
+    fun `a throwing metrics sink never breaks the lease`() {
+        val throwing = object : R2dbcLeaseMetrics {
+            override fun acquired() = error("acquired")
+            override fun acquisitionFailed() = error("acquisitionFailed")
+            override fun heartbeatSucceeded() = error("heartbeatSucceeded")
+            override fun heartbeatFailed() = error("heartbeatFailed")
+            override fun released() = error("released")
+            override fun activeLeases(count: Int) = error("activeLeases")
+        }
+        val store = store(metrics = throwing, heartbeatIntervalMillis = 50)
+        store.initialize(1, 0)
+        val lease = store.tryAcquire(0, 0, "throwing", 600)!!
+        Thread.sleep(1_000)
+        assertTrue(lease.isValid)
+        lease.close()
+        assertFalse(store.inspect(0, 0)!!.isHeld)
+    }
+
+    @Test
+    fun `operationTimeout bounds a database call that never answers`() {
+        val hanging = object : ConnectionFactory {
+            override fun create(): Publisher<out Connection> = Mono.never()
+            override fun getMetadata(): ConnectionFactoryMetadata = connectionFactory.metadata
+        }
+        val store = store(factory = hanging, operationTimeout = Duration.ofMillis(200))
+        val started = System.nanoTime()
+        assertThrows<IllegalStateException> { store.tryAcquire(0, 0, "hang", 1_000) }
+        assertTrue(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started) < 3_000)
+    }
+
+    @Test
+    fun `a leased generator fails closed once the lease is lost`() {
+        val table = newTable()
+        val store = store(table, heartbeatIntervalMillis = 50)
+        store.initialize(1, 0)
+        val lease = store.tryAcquire(0, 0, "generator", 30_000)!!
+        val generator = LeasedIdGenerator(SnowflakeIdGenerator(lease.workerId, lease.datacenterId), lease)
+        val ids = ConcurrentHashMap.newKeySet<Long>()
+        repeat(100) { ids += generator.nextId() }
+        assertEquals(100, ids.size)
+        sql("UPDATE $table SET owner_token = 'thief:token'")
+        eventually { !lease.isValid }
+        assertThrows<IllegalStateException> { generator.nextId() }
+        lease.close()
+    }
+
+    @Test
+    fun `a heartbeat interval not shorter than the TTL releases the claimed row`() {
+        val store = store(heartbeatIntervalMillis = 5_000)
+        store.initialize(1, 0)
+        assertThrows<IllegalArgumentException> { store.tryAcquire(0, 0, "slow", 1_000) }
+        assertFalse(store.inspect(0, 0)!!.isHeld)
+    }
+
+    @Test
+    fun `leases in different datacenters are independent`() {
+        val store = store()
+        store.initialize(1, 0)
+        store.initialize(1, 1)
+        val a = store.tryAcquire(0, 0, "dc0", 5_000)!!
+        val b = store.tryAcquire(0, 1, "dc1", 5_000)!!
+        assertNotEquals(a.datacenterId, b.datacenterId)
+        a.close()
+        b.close()
+    }
+}

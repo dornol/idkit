@@ -2,6 +2,8 @@ io.github.dornol.idkit.spring.boot.JdbcIdKitAutoConfiguration
 io.github.dornol.idkit.spring.boot.RedisIdKitAutoConfiguration
 io.github.dornol.idkit.spring.boot.JdbcMicrometerIdKitAutoConfiguration
 io.github.dornol.idkit.spring.boot.RedisMicrometerIdKitAutoConfiguration
+io.github.dornol.idkit.spring.boot.R2dbcIdKitAutoConfiguration
+io.github.dornol.idkit.spring.boot.R2dbcMicrometerIdKitAutoConfiguration
 io.github.dornol.idkit.spring.boot.IdKitGeneratorMetricsAutoConfiguration
 io.github.dornol.idkit.spring.boot.IdKitHealthAutoConfiguration
 io.github.dornol.idkit.spring.boot.LocalIdKitAutoConfiguration

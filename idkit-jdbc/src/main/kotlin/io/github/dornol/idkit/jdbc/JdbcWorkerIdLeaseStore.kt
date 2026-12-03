@@ -100,6 +100,11 @@ class JdbcWorkerIdLeaseStore(
     /**
      * Returns reviewed SQL statements for a migration tool to apply. Values are validated and
      * rendered as numeric literals; the returned statements are not executed by this method.
+     *
+     * The statements create a new schema and may be re-run. MySQL and MariaDB have no
+     * `ADD COLUMN IF NOT EXISTS`, so for them the fencing-column upgrade of a table created by an
+     * older idkit version (`ALTER TABLE <table> ADD COLUMN fencing_token BIGINT NOT NULL DEFAULT 0`)
+     * is left out; [initialize] applies it on its own.
      */
     fun migrationSql(workerCount: Int, datacenterId: Int = 0): List<String> {
         require(workerCount > 0) { "workerCount must be > 0" }
@@ -110,7 +115,9 @@ class JdbcWorkerIdLeaseStore(
             dialect.createTableSql.format(tableName)
         }
         val statements = mutableListOf(create)
-        dialect.addFencingTokenSql(tableName).takeIf { it.isNotBlank() }?.let(statements::add)
+        if (dialect !== JdbcLeaseDialect.MYSQL) {
+            dialect.addFencingTokenSql(tableName).takeIf { it.isNotBlank() }?.let(statements::add)
+        }
         repeat(workerCount) { workerId ->
             statements += dialect.insertIfAbsentSql(tableName)
                 .replaceFirst("?", datacenterId.toString())

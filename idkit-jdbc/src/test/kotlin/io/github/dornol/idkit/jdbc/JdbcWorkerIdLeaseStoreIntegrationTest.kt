@@ -78,6 +78,19 @@ class JdbcWorkerIdLeaseStoreIntegrationTest {
     }
 
     @Test
+    fun `migrationSql applies to an empty schema and can be re-run`() {
+        val migrated = JdbcWorkerIdLeaseStore(dataSource, scheduler, tableName = "idkit_test_migrated_lease")
+        val statements = migrated.migrationSql(3, datacenterId = 4)
+        repeat(2) {
+            dataSource.connection.use { connection ->
+                statements.forEach { sql -> connection.createStatement().use { it.execute(sql) } }
+            }
+        }
+        migrated.validateSchema(3, datacenterId = 4)
+        migrated.tryAcquire(2, 4, "migrated", 2_000)!!.close()
+    }
+
+    @Test
     fun `acquire is atomic and conflicting owner is rejected`() {
         val first = store.acquireAny(4, datacenterId = 1, owner = "node-a", ttlMillis = 2_000)
         store.validateSchema(4, datacenterId = 1)

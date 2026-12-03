@@ -1,0 +1,98 @@
+public final class io/github/dornol/idkit/r2dbc/MicrometerR2dbcLeaseMetrics : io/github/dornol/idkit/r2dbc/R2dbcLeaseMetrics {
+	public fun <init> (Lio/micrometer/core/instrument/MeterRegistry;)V
+	public fun <init> (Lio/micrometer/core/instrument/MeterRegistry;Ljava/lang/String;)V
+	public synthetic fun <init> (Lio/micrometer/core/instrument/MeterRegistry;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun acquired ()V
+	public fun acquisitionFailed ()V
+	public fun activeLeases (I)V
+	public fun heartbeatFailed ()V
+	public fun heartbeatSucceeded ()V
+	public fun released ()V
+}
+
+public final class io/github/dornol/idkit/r2dbc/NoopR2dbcLeaseMetrics : io/github/dornol/idkit/r2dbc/R2dbcLeaseMetrics {
+	public static final field INSTANCE Lio/github/dornol/idkit/r2dbc/NoopR2dbcLeaseMetrics;
+	public fun acquired ()V
+	public fun acquisitionFailed ()V
+	public fun activeLeases (I)V
+	public fun heartbeatFailed ()V
+	public fun heartbeatSucceeded ()V
+	public fun released ()V
+}
+
+public abstract class io/github/dornol/idkit/r2dbc/R2dbcLeaseDialect : java/lang/Enum {
+	public static final field MARIADB Lio/github/dornol/idkit/r2dbc/R2dbcLeaseDialect;
+	public static final field MYSQL Lio/github/dornol/idkit/r2dbc/R2dbcLeaseDialect;
+	public static final field POSTGRESQL Lio/github/dornol/idkit/r2dbc/R2dbcLeaseDialect;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lio/github/dornol/idkit/r2dbc/R2dbcLeaseDialect;
+	public static fun values ()[Lio/github/dornol/idkit/r2dbc/R2dbcLeaseDialect;
+}
+
+public abstract interface class io/github/dornol/idkit/r2dbc/R2dbcLeaseFailureListener {
+	public abstract fun onFailure (IILjava/lang/Throwable;)V
+}
+
+public abstract interface class io/github/dornol/idkit/r2dbc/R2dbcLeaseMetrics {
+	public abstract fun acquired ()V
+	public abstract fun acquisitionFailed ()V
+	public abstract fun activeLeases (I)V
+	public abstract fun heartbeatFailed ()V
+	public abstract fun heartbeatSucceeded ()V
+	public abstract fun released ()V
+}
+
+public final class io/github/dornol/idkit/r2dbc/R2dbcLeaseStatus {
+	public fun <init> (IILjava/lang/String;Ljava/lang/String;JLjava/lang/Long;J)V
+	public final fun component1 ()I
+	public final fun component2 ()I
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun component5 ()J
+	public final fun component6 ()Ljava/lang/Long;
+	public final fun component7 ()J
+	public final fun copy (IILjava/lang/String;Ljava/lang/String;JLjava/lang/Long;J)Lio/github/dornol/idkit/r2dbc/R2dbcLeaseStatus;
+	public static synthetic fun copy$default (Lio/github/dornol/idkit/r2dbc/R2dbcLeaseStatus;IILjava/lang/String;Ljava/lang/String;JLjava/lang/Long;JILjava/lang/Object;)Lio/github/dornol/idkit/r2dbc/R2dbcLeaseStatus;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDatacenterId ()I
+	public final fun getFencingToken ()J
+	public final fun getLeaseUntilMillis ()Ljava/lang/Long;
+	public final fun getObservedAtMillis ()J
+	public final fun getOwner ()Ljava/lang/String;
+	public final fun getRemainingTtlMillis ()J
+	public final fun getTokenFingerprint ()Ljava/lang/String;
+	public final fun getWorkerId ()I
+	public fun hashCode ()I
+	public final fun isHeld ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/github/dornol/idkit/r2dbc/R2dbcWorkerIdLeaseStore : io/github/dornol/idkit/worker/WorkerIdLeaseStore, java/lang/AutoCloseable {
+	public fun <init> (Lio/r2dbc/spi/ConnectionFactory;Ljava/util/concurrent/ScheduledExecutorService;)V
+	public fun <init> (Lio/r2dbc/spi/ConnectionFactory;Ljava/util/concurrent/ScheduledExecutorService;Lio/github/dornol/idkit/r2dbc/R2dbcLeaseDialect;)V
+	public fun <init> (Lio/r2dbc/spi/ConnectionFactory;Ljava/util/concurrent/ScheduledExecutorService;Lio/github/dornol/idkit/r2dbc/R2dbcLeaseDialect;Ljava/lang/String;)V
+	public fun <init> (Lio/r2dbc/spi/ConnectionFactory;Ljava/util/concurrent/ScheduledExecutorService;Lio/github/dornol/idkit/r2dbc/R2dbcLeaseDialect;Ljava/lang/String;Lio/github/dornol/idkit/r2dbc/R2dbcLeaseFailureListener;)V
+	public fun <init> (Lio/r2dbc/spi/ConnectionFactory;Ljava/util/concurrent/ScheduledExecutorService;Lio/github/dornol/idkit/r2dbc/R2dbcLeaseDialect;Ljava/lang/String;Lio/github/dornol/idkit/r2dbc/R2dbcLeaseFailureListener;Lio/github/dornol/idkit/r2dbc/R2dbcLeaseMetrics;)V
+	public fun <init> (Lio/r2dbc/spi/ConnectionFactory;Ljava/util/concurrent/ScheduledExecutorService;Lio/github/dornol/idkit/r2dbc/R2dbcLeaseDialect;Ljava/lang/String;Lio/github/dornol/idkit/r2dbc/R2dbcLeaseFailureListener;Lio/github/dornol/idkit/r2dbc/R2dbcLeaseMetrics;Lio/github/dornol/idkit/worker/LeaseClock;)V
+	public fun <init> (Lio/r2dbc/spi/ConnectionFactory;Ljava/util/concurrent/ScheduledExecutorService;Lio/github/dornol/idkit/r2dbc/R2dbcLeaseDialect;Ljava/lang/String;Lio/github/dornol/idkit/r2dbc/R2dbcLeaseFailureListener;Lio/github/dornol/idkit/r2dbc/R2dbcLeaseMetrics;Lio/github/dornol/idkit/worker/LeaseClock;J)V
+	public fun <init> (Lio/r2dbc/spi/ConnectionFactory;Ljava/util/concurrent/ScheduledExecutorService;Lio/github/dornol/idkit/r2dbc/R2dbcLeaseDialect;Ljava/lang/String;Lio/github/dornol/idkit/r2dbc/R2dbcLeaseFailureListener;Lio/github/dornol/idkit/r2dbc/R2dbcLeaseMetrics;Lio/github/dornol/idkit/worker/LeaseClock;JLjava/time/Duration;)V
+	public fun <init> (Lio/r2dbc/spi/ConnectionFactory;Ljava/util/concurrent/ScheduledExecutorService;Lio/github/dornol/idkit/r2dbc/R2dbcLeaseDialect;Ljava/lang/String;Lio/github/dornol/idkit/r2dbc/R2dbcLeaseFailureListener;Lio/github/dornol/idkit/r2dbc/R2dbcLeaseMetrics;Lio/github/dornol/idkit/worker/LeaseClock;JLjava/time/Duration;Ljava/lang/Long;)V
+	public synthetic fun <init> (Lio/r2dbc/spi/ConnectionFactory;Ljava/util/concurrent/ScheduledExecutorService;Lio/github/dornol/idkit/r2dbc/R2dbcLeaseDialect;Ljava/lang/String;Lio/github/dornol/idkit/r2dbc/R2dbcLeaseFailureListener;Lio/github/dornol/idkit/r2dbc/R2dbcLeaseMetrics;Lio/github/dornol/idkit/worker/LeaseClock;JLjava/time/Duration;Ljava/lang/Long;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun acquireAny (IILjava/lang/String;)Lio/github/dornol/idkit/worker/WorkerIdLease;
+	public final fun acquireAny (IILjava/lang/String;J)Lio/github/dornol/idkit/worker/WorkerIdLease;
+	public final fun acquireAny (IILjava/lang/String;JI)Lio/github/dornol/idkit/worker/WorkerIdLease;
+	public final fun acquireAny (IILjava/lang/String;JIJ)Lio/github/dornol/idkit/worker/WorkerIdLease;
+	public final fun acquireAny (IILjava/lang/String;JIJZ)Lio/github/dornol/idkit/worker/WorkerIdLease;
+	public final fun acquireAny (ILjava/lang/String;)Lio/github/dornol/idkit/worker/WorkerIdLease;
+	public static synthetic fun acquireAny$default (Lio/github/dornol/idkit/r2dbc/R2dbcWorkerIdLeaseStore;IILjava/lang/String;JIJZILjava/lang/Object;)Lio/github/dornol/idkit/worker/WorkerIdLease;
+	public fun close ()V
+	public final fun initialize (II)V
+	public static synthetic fun initialize$default (Lio/github/dornol/idkit/r2dbc/R2dbcWorkerIdLeaseStore;IIILjava/lang/Object;)V
+	public final fun inspect (II)Lio/github/dornol/idkit/r2dbc/R2dbcLeaseStatus;
+	public final fun migrationSql (II)Ljava/util/List;
+	public static synthetic fun migrationSql$default (Lio/github/dornol/idkit/r2dbc/R2dbcWorkerIdLeaseStore;IIILjava/lang/Object;)Ljava/util/List;
+	public fun tryAcquire (IILjava/lang/String;J)Lio/github/dornol/idkit/worker/WorkerIdLease;
+	public final fun validateSchema (II)V
+	public static synthetic fun validateSchema$default (Lio/github/dornol/idkit/r2dbc/R2dbcWorkerIdLeaseStore;IIILjava/lang/Object;)V
+}
+

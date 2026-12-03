@@ -12,7 +12,9 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.context.annotation.Bean
 import org.springframework.beans.factory.ObjectProvider
 
-@AutoConfiguration(after = [JdbcIdKitAutoConfiguration::class, RedisIdKitAutoConfiguration::class])
+@AutoConfiguration(
+    after = [JdbcIdKitAutoConfiguration::class, RedisIdKitAutoConfiguration::class, R2dbcIdKitAutoConfiguration::class],
+)
 @ConditionalOnClass(HealthIndicator::class)
 @ConditionalOnBean(WorkerIdLease::class)
 @ConditionalOnProperty(prefix = "idkit.health", name = ["enabled"], havingValue = "true", matchIfMissing = true)

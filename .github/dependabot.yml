@@ -14,11 +14,14 @@ updates:
       # - jackson-databind: the Jackson 3 line that Boot 4.0 manages; a newer minor here would
       #   force-upgrade Jackson for Boot 4.0 users through idkit-jackson's api dependency.
       # - hibernate-core: idkit-hibernate compiles against the 6.6 line; testHibernate7 covers 7.x.
+      # - reactor-core: idkit-r2dbc's runtime dependency, held to the line Boot 4.0 manages.
       - dependency-name: "org.springframework.boot:spring-boot-dependencies"
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
       - dependency-name: "tools.jackson.core:jackson-databind"
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
       - dependency-name: "org.hibernate.orm:hibernate-core"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "io.projectreactor:reactor-core"
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
 
   - package-ecosystem: "github-actions"

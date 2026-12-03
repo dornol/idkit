@@ -94,6 +94,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from shared idkit generators, configured through the `idkit.hibernate.generator(s)` Hibernate
   settings (`IdKitHibernate.settings(...)`). Spring Boot exposes the `IdGenerator` beans
   automatically (`idkit.hibernate.enabled`). Supports Hibernate 6.6 and 7.x.
+- New module `idkit-r2dbc`: `R2dbcWorkerIdLeaseStore` leases worker identities through R2DBC
+  (PostgreSQL, MySQL, MariaDB) with the same table, fencing tokens, heartbeat, and recovery
+  behavior as `idkit-jdbc`. Spring Boot: `idkit.backend=r2dbc`, `idkit.r2dbc.*`, and the new
+  `idkit-spring-boot-starter-r2dbc`. The store blocks on idkit's own threads; ID generation never
+  touches the database.
+- `IdGenerator.map(transform)` wraps every id, e.g. in a Kotlin value class or a Java record, and
+  keeps the source generator's batching. `TypeIdType<T>(prefix, factory)` binds a TypeID prefix
+  to a wrapper type: `nextId()`, `parse` (checks the prefix), `isValid`, and `fromUuid`.
 - `@ValidTypeId` (optionally restricted with `prefixes`) and `@ValidNanoId` (`size`, `alphabet`)
   Bean Validation constraints.
 - `LongIdEncoding` (`BASE62`, 11 characters; `CROCKFORD_BASE32`, 13 characters) encodes any `Long`
@@ -114,6 +122,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `idkit.heartbeat-interval`, which now only needs to be shorter than the lease TTL.
 
 ### Fixed
+- `JdbcWorkerIdLeaseStore.migrationSql` for MySQL and MariaDB no longer includes
+  `ALTER TABLE ... ADD COLUMN fencing_token`, which failed with a duplicate-column error on the
+  new table the script itself creates. `initialize` still upgrades tables from older versions.
 
 - Spring Boot: the JDBC/Redis lease and recovery metrics were never registered with the
   `MeterRegistry` that Spring Boot auto-configures, because the idkit metrics auto-configurations
