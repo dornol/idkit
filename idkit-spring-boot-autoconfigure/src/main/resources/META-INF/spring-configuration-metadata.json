@@ -68,7 +68,8 @@
     { "name": "idkit.redis.key-prefix", "type": "java.lang.String", "defaultValue": "idkit:worker", "description": "Redis key prefix." },
     { "name": "idkit.jackson.enabled", "type": "java.lang.Boolean", "defaultValue": true, "description": "Register the idkit Jackson module (requires idkit-jackson) so @JsonStringId takes effect." },
     { "name": "idkit.jackson.all-longs-as-strings", "type": "java.lang.Boolean", "defaultValue": false, "description": "Write every Long as a JSON string, not only @JsonStringId properties." },
-    { "name": "idkit.hibernate.enabled", "type": "java.lang.Boolean", "defaultValue": true, "description": "Expose IdGenerator beans to Hibernate for @IdKitGenerated identifiers (requires idkit-hibernate)." }
+    { "name": "idkit.hibernate.enabled", "type": "java.lang.Boolean", "defaultValue": true, "description": "Expose IdGenerator beans to Hibernate for @IdKitGenerated identifiers (requires idkit-hibernate)." },
+    { "name": "idkit.web.enabled", "type": "java.lang.Boolean", "defaultValue": true, "description": "Register idkit formatters with Spring MVC / WebFlux: @EncodedId Long parameters and TypeID to TypeIdComponents binding." }
   ],
   "hints": [
     { "name": "idkit.backend", "values": [{ "value": "jdbc" }, { "value": "redis" }] },

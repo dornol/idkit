@@ -94,6 +94,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from shared idkit generators, configured through the `idkit.hibernate.generator(s)` Hibernate
   settings (`IdKitHibernate.settings(...)`). Spring Boot exposes the `IdGenerator` beans
   automatically (`idkit.hibernate.enabled`). Supports Hibernate 6.6 and 7.x.
+- `@ValidTypeId` (optionally restricted with `prefixes`) and `@ValidNanoId` (`size`, `alphabet`)
+  Bean Validation constraints.
+- `LongIdEncoding` (`BASE62`, 11 characters; `CROCKFORD_BASE32`, 13 characters) encodes any `Long`
+  id as fixed-width text and decodes it back. For non-negative ids the strings sort in numeric order.
+- Spring MVC / WebFlux binding (`IdKitWebMvcAutoConfiguration`, `IdKitWebFluxAutoConfiguration`,
+  `idkit.web.enabled`): `@EncodedId` `Long` parameters accept the encoded form, and TypeID strings
+  bind to `TypeIdComponents`.
+  `IdKitFormatters.register(registry)` adds the same formatters outside Boot.
 
 ### Removed
 

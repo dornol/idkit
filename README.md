@@ -170,6 +170,7 @@ module com.example.app {
 | String IDs with lexicographic time ordering | ULID |
 | Short opaque public IDs | NanoID |
 | Public API IDs that name their entity type, time-ordered | TypeID |
+| Short URL-safe text for an existing Snowflake/Flake id | `LongIdEncoding` (below) |
 | Worker IDs shared across application instances | JDBC/Redis lease module |
 
 Use the local generators when each process can generate independently. Add a lease backend when
@@ -907,7 +908,65 @@ data class CreateOrderRequest(
 
 - `@ValidUlid` — checks the value is a 26-character Crockford Base32 encoded ULID.
 - `@ValidUuidV7` — checks the value is a UUID (or UUID string) with `version() == 7`.
-- `null` is accepted by both; compose with `@NotNull` if you need to reject it.
+- `@ValidTypeId` — checks the value is a TypeID (spec v0.3). `prefixes = ["user"]` also requires one
+  of the listed prefixes; add `""` to the list to allow a TypeID without a prefix.
+- `@ValidNanoId` — checks the length and alphabet. The defaults match `NanoIdGenerator()`; pass
+  `size` / `alphabet` to mirror a customized generator, e.g. `@ValidNanoId(size = 12)`.
+- `null` is accepted by all of them; compose with `@NotNull` if you need to reject it.
+
+```kotlin
+data class InviteRequest(
+    @field:ValidTypeId(prefixes = ["user"]) val inviteeId: String,
+    @field:ValidNanoId(size = 12) val shareCode: String,
+)
+```
+
+## Short text for Long ids (`LongIdEncoding`)
+
+`LongIdEncoding` turns a `Long` id into a short fixed-width string and back, for URLs and other
+public places where 19 decimal digits are unwieldy:
+
+```kotlin
+import io.github.dornol.idkit.encoding.LongIdEncoding
+
+val id = 1849239127311806464L
+LongIdEncoding.BASE62.encode(id)                 // "2CbX9r519d2"   (11 chars, 0-9A-Za-z)
+LongIdEncoding.CROCKFORD_BASE32.encode(id)       // "1KAEH6142RW00" (13 chars, ULID alphabet)
+LongIdEncoding.BASE62.decode("2CbX9r519d2")      // 1849239127311806464
+LongIdEncoding.BASE62.isValid("not-an-id")       // false
+```
+
+- Every `Long` round-trips (the 64 bits are encoded unsigned, so negative values work too).
+- Fixed width plus an ASCII-ordered alphabet: for non-negative ids, which includes every Flake and
+  Snowflake id, the strings sort in numeric order. `BASE62` is case-sensitive, so that holds only
+  under a binary collation; `CROCKFORD_BASE32` decodes either case and avoids `I`, `L`, `O`, `U`.
+- It is an encoding, not encryption: anyone can decode it and read a Flake id's timestamp.
+
+### Spring MVC / WebFlux binding
+
+With Spring Boot, `@EncodedId` makes a `Long` controller parameter accept the encoded form, and a
+`TypeIdComponents` parameter accepts a TypeID string:
+
+```kotlin
+@GetMapping("/orders/{id}")
+fun order(@PathVariable @EncodedId id: Long): Order = orders.find(id)            // /orders/2CbX9r519d2
+
+@GetMapping("/invoices/{id}")
+fun invoice(@PathVariable @EncodedId(LongIdEncoding.CROCKFORD_BASE32) id: Long) = ...
+
+@GetMapping("/users/{id}")
+fun user(@PathVariable id: TypeIdComponents): User = users.find(id.uuid)        // /users/user_01h455vb4pex5vsknk084sn02q
+
+@GetMapping("/members/{id}")
+fun member(@PathVariable @ValidTypeId(prefixes = ["user"]) id: String) = ...      // 400 for other prefixes
+```
+
+- A malformed value answers `400 Bad Request`.
+- Spring's data binder retries a failed conversion with its default number conversion, so a
+  decimal id that is not a valid encoding still binds as decimal. The encoding is for shorter URLs,
+  not for hiding ids.
+- `idkit.web.enabled: false` turns the registration off. Outside Boot, call
+  `IdKitFormatters.register(formatterRegistry)` (from `idkit-spring-boot-autoconfigure`).
 
 ## JSON: Long ids for JavaScript clients (`idkit-jackson`)
 
