@@ -13,6 +13,19 @@ updates:
         versions: [">=6.0.0"]
       - dependency-name: "org.hibernate.validator:hibernate-validator"
         versions: [">=9.0.0"]
+      # Compatibility baselines: these are the oldest versions the integration modules support,
+      # so only patch updates are taken. Newer lines are covered elsewhere (testHibernate7, the
+      # sample app on the newest Boot 4), not by raising the compile baseline.
+      # - spring-boot-dependencies: the oldest supported Boot 4 line.
+      # - jackson-databind: the Jackson 3 line that Boot 4.0 manages; a newer minor here would
+      #   force-upgrade Jackson for Boot 4.0 users through idkit-jackson's api dependency.
+      # - hibernate-core: idkit-hibernate compiles against 6.6 on Java 11; 7.x needs Java 17.
+      - dependency-name: "org.springframework.boot:spring-boot-dependencies"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "tools.jackson.core:jackson-databind"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "org.hibernate.orm:hibernate-core"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
 
   - package-ecosystem: "github-actions"
     directory: "/"

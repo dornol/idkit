@@ -48,6 +48,7 @@ All three parsers expose `minIdAt(instant)` / `maxIdAt(instant)` (slice-granular
 - `idkit-hibernate` — `@IdKitGenerated` (`@IdGeneratorType`) backed by `IdKitIdentifierGenerator`. Generators come from the Hibernate settings `idkit.hibernate.generator` / `idkit.hibernate.generators`. Compiled against Hibernate 6.6; the `testHibernate7` task re-runs the same tests on Hibernate 7.x (Java 17), so only APIs present in both lines may be used (no-arg constructor + `AnnotationBasedGenerator.initialize(annotation, member, context)`).
 - `idkit-redis` compiles against Lettuce 7.x; `integrationTestOldestLettuce` re-runs its integration tests with Lettuce forced to 6.8 (Boot 4.0's managed version), so stick to Lettuce APIs present in both.
 - Spring Boot support is Boot 4 only. `idkit-spring-boot-autoconfigure` compiles against the `spring-boot-dependencies` BOM (`springBoot` in the version catalog, the oldest supported 4.x line); `samples/spring-boot-consumer` runs on the newest Boot 4 release. Boot 4 classes live in per-feature modules (`spring-boot-health`, `spring-boot-hibernate`, `spring-boot-jackson`, `spring-boot-jdbc`, ...).
+- The compile baselines (`springBoot`, `jackson`, `hibernate` in the version catalog) are held to patch updates in `.github/dependabot.yml`; raise them deliberately, not through Dependabot.
 - Both are wired into Spring Boot by `IdKitJacksonAutoConfiguration` / `IdKitHibernateAutoConfiguration` in `idkit-spring-boot-autoconfigure`.
 
 ### Worker ID assignment
