@@ -40,6 +40,17 @@ Each time-ordered generator has a matching parser:
 
 NanoID deliberately has no parser: it is pure random and carries no recoverable metadata.
 
+All three parsers expose `minIdAt(instant)` / `maxIdAt(instant)` (slice-granular key-range bounds for time-range queries); the shared `Instant` → epoch-ms conversion lives in `InstantMillis.kt`.
+
+### Integration modules
+
+- `idkit-jackson` — `@JsonStringId` + `IdKitJacksonModule` (Jackson 3, `tools.jackson`, Java 17). The annotation is resolved by an `AnnotationIntrospector` inserted by the module, so it does nothing without the module. Not service-loaded on purpose: Spring Boot 4 calls `findAndAddModules()` by default, which would bypass `idkit.jackson.enabled=false`.
+- `idkit-hibernate` — `@IdKitGenerated` (`@IdGeneratorType`) backed by `IdKitIdentifierGenerator`. Generators come from the Hibernate settings `idkit.hibernate.generator` / `idkit.hibernate.generators`. Compiled against Hibernate 6.6; the `testHibernate7` task re-runs the same tests on Hibernate 7.x (Java 17), so only APIs present in both lines may be used (no-arg constructor + `AnnotationBasedGenerator.initialize(annotation, member, context)`).
+- `idkit-redis` compiles against Lettuce 7.x; `integrationTestOldestLettuce` re-runs its integration tests with Lettuce forced to 6.8 (Boot 4.0's managed version), so stick to Lettuce APIs present in both.
+- Spring Boot support is Boot 4 only. `idkit-spring-boot-autoconfigure` compiles against the `spring-boot-dependencies` BOM (`springBoot` in the version catalog, the oldest supported 4.x line); `samples/spring-boot-consumer` runs on the newest Boot 4 release. Boot 4 classes live in per-feature modules (`spring-boot-health`, `spring-boot-hibernate`, `spring-boot-jackson`, `spring-boot-jdbc`, ...).
+- The compile baselines (`springBoot`, `jackson`, `hibernate` in the version catalog) are held to patch updates in `.github/dependabot.yml`; raise them deliberately, not through Dependabot.
+- Both are wired into Spring Boot by `IdKitJacksonAutoConfiguration` / `IdKitHibernateAutoConfiguration` in `idkit-spring-boot-autoconfigure`.
+
 ### Worker ID assignment
 
 `io.github.dornol.idkit.worker.WorkerIdSource` derives a `workerId` from runtime context (hostname, K8s StatefulSet ordinal, env var, MAC). Pure helpers (`hash`, `parseOrdinal`, `fromEnv(..., env = ...)`) take the source string/map as arguments so tests can exercise them without mutating the JVM's environment.
@@ -71,4 +82,4 @@ GitHub Actions workflow (`.github/workflows/maven-publish.yml`) triggers on vers
 
 - Source language is Kotlin; comments and documentation are in English.
 - Test method names use Kotlin backtick syntax with descriptive English phrases (e.g., `` `ids are strictly increasing and positive` ``).
-- Package structure: `io.github.dornol.idkit` with sub-packages `flake`, `uuidv7`, `ulid`, `nanoid`, `worker`, and `testing`.
+- Package structure: `io.github.dornol.idkit` with sub-packages `flake`, `uuidv7`, `ulid`, `nanoid`, `worker`, and `testing` (plus `jackson`, `hibernate`, `jdbc`, `redis`, `spring.boot` in their modules).

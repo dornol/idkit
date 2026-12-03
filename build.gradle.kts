@@ -90,6 +90,8 @@ subprojects {
 tasks.named("check") {
     dependsOn(":idkit-redis:check")
     dependsOn(":idkit-jdbc:check")
+    dependsOn(":idkit-jackson:check")
+    dependsOn(":idkit-hibernate:check")
     dependsOn(":idkit-spring-boot-autoconfigure:check")
     dependsOn(":idkit-spring-boot-starter-jdbc:check")
     dependsOn(":idkit-spring-boot-starter-redis:check")
@@ -103,6 +105,8 @@ tasks.register("verifyPublicationModules") {
             ":",
             ":idkit-jdbc",
             ":idkit-redis",
+            ":idkit-jackson",
+            ":idkit-hibernate",
             ":idkit-spring-boot-autoconfigure",
             ":idkit-spring-boot-starter-jdbc",
             ":idkit-spring-boot-starter-redis",

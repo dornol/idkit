@@ -1,0 +1,21 @@
+public abstract interface annotation class io/github/dornol/idkit/hibernate/IdKitGenerated : java/lang/annotation/Annotation {
+	public abstract fun value ()Ljava/lang/String;
+}
+
+public final class io/github/dornol/idkit/hibernate/IdKitHibernate {
+	public static final field GENERATOR Ljava/lang/String;
+	public static final field GENERATORS Ljava/lang/String;
+	public static final field INSTANCE Lio/github/dornol/idkit/hibernate/IdKitHibernate;
+	public static final fun settings (Lio/github/dornol/idkit/IdGenerator;)Ljava/util/Map;
+	public static final fun settings (Lio/github/dornol/idkit/IdGenerator;Ljava/util/Map;)Ljava/util/Map;
+	public static synthetic fun settings$default (Lio/github/dornol/idkit/IdGenerator;Ljava/util/Map;ILjava/lang/Object;)Ljava/util/Map;
+}
+
+public final class io/github/dornol/idkit/hibernate/IdKitIdentifierGenerator : org/hibernate/generator/AnnotationBasedGenerator, org/hibernate/generator/BeforeExecutionGenerator {
+	public fun <init> ()V
+	public fun generate (Lorg/hibernate/engine/spi/SharedSessionContractImplementor;Ljava/lang/Object;Ljava/lang/Object;Lorg/hibernate/generator/EventType;)Ljava/lang/Object;
+	public fun getEventTypes ()Ljava/util/EnumSet;
+	public fun initialize (Lio/github/dornol/idkit/hibernate/IdKitGenerated;Ljava/lang/reflect/Member;Lorg/hibernate/generator/GeneratorCreationContext;)V
+	public synthetic fun initialize (Ljava/lang/annotation/Annotation;Ljava/lang/reflect/Member;Lorg/hibernate/generator/GeneratorCreationContext;)V
+}
+

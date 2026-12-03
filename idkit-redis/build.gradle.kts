@@ -51,14 +51,39 @@ val integrationTest by tasks.registering(Test::class) {
     shouldRunAfter(tasks.test)
 }
 
-tasks.named("check") { dependsOn(integrationTest) }
+/** Oldest Lettuce line verified: the one Spring Boot 4.0 manages (`lettuce.version` in its BOM). */
+val oldestLettuceVersion = "6.8.2.RELEASE"
+
+// Re-run the integration tests with Lettuce forced down to the oldest supported line, so an
+// application whose dependency management pins Lettuce 6.8 (Spring Boot 4.0) is verified too.
+val oldestLettuceTestRuntime by configurations.creating {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+    extendsFrom(configurations.testImplementation.get(), configurations.testRuntimeOnly.get())
+    resolutionStrategy.force("io.lettuce:lettuce-core:$oldestLettuceVersion")
+}
+
+val integrationTestOldestLettuce by tasks.registering(Test::class) {
+    description = "Runs the Redis integration tests against Lettuce $oldestLettuceVersion."
+    group = "verification"
+    useJUnitPlatform()
+    include("**/*IntegrationTest.class")
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().output + sourceSets.main.get().output + oldestLettuceTestRuntime
+    systemProperty("idkit.expectedLettuceVersion", oldestLettuceVersion)
+    shouldRunAfter(integrationTest)
+}
+
+tasks.named("check") { dependsOn(integrationTest, integrationTestOldestLettuce) }
 
 tasks.withType<org.gradle.testing.jacoco.tasks.JacocoReport>().configureEach {
+    executionData(layout.buildDirectory.file("jacoco/integrationTestOldestLettuce.exec"))
     executionData(layout.buildDirectory.file("jacoco/integrationTest.exec"))
 }
 tasks.withType<org.gradle.testing.jacoco.tasks.JacocoCoverageVerification>().configureEach {
-    dependsOn(integrationTest)
+    dependsOn(integrationTest, integrationTestOldestLettuce)
     executionData(layout.buildDirectory.file("jacoco/integrationTest.exec"))
+    executionData(layout.buildDirectory.file("jacoco/integrationTestOldestLettuce.exec"))
 }
 
 signing {

@@ -111,6 +111,8 @@ public final class io/github/dornol/idkit/flake/FlakeIdParser {
 	public final fun getTimestampBits ()I
 	public final fun getTimestampDivisor ()J
 	public final fun getWorkerIdBits ()I
+	public final fun maxIdAt (Ljava/time/Instant;)J
+	public final fun minIdAt (Ljava/time/Instant;)J
 	public final fun sequenceOf (J)J
 	public final fun timestampOf (J)Ljava/time/Instant;
 	public final fun workerOf (J)I
@@ -204,6 +206,8 @@ public final class io/github/dornol/idkit/ulid/UlidParser {
 	public final fun canonicalize (Ljava/lang/String;)Ljava/lang/String;
 	public final fun fromBytes ([B)Ljava/lang/String;
 	public final fun isValid (Ljava/lang/String;)Z
+	public static final fun maxIdAt (Ljava/time/Instant;)Ljava/lang/String;
+	public static final fun minIdAt (Ljava/time/Instant;)Ljava/lang/String;
 	public final fun timestampOf (Ljava/lang/String;)Ljava/time/Instant;
 	public final fun toBytes (Ljava/lang/String;)[B
 }
@@ -250,6 +254,8 @@ public final class io/github/dornol/idkit/uuidv7/UuidV7Parser : io/github/dornol
 	public static final fun isValid (Ljava/lang/CharSequence;)Z
 	public synthetic fun isValid (Ljava/lang/Object;)Z
 	public fun isValid (Ljava/util/UUID;)Z
+	public static final fun maxIdAt (Ljava/time/Instant;)Ljava/util/UUID;
+	public static final fun minIdAt (Ljava/time/Instant;)Ljava/util/UUID;
 	public static final fun randomBitsOf (Ljava/util/UUID;)J
 	public static final fun rawTimestampOf (Ljava/util/UUID;)J
 	public static final fun timestampOf (Ljava/util/UUID;)Ljava/time/Instant;

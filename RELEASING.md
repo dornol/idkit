@@ -13,7 +13,7 @@ afterwards.
 - [ ] `build.gradle.kts` `version = "X.Y.Z"` matches the tag you are about to create
 - [ ] `CHANGELOG.md` has an `## [X.Y.Z] - YYYY-MM-DD` section covering every
       user-visible change since the previous tag
-- [ ] `./gradlew verifyPublicationModules` reports all six Maven Central artifacts
+- [ ] `./gradlew verifyPublicationModules` reports all eight Maven Central artifacts
 - [ ] No un-pushed commits on `main` — the workflow builds the tagged commit
       from `origin`, not your local working tree
 
