@@ -8,3 +8,5 @@ io.github.dornol.idkit.spring.boot.LocalIdKitAutoConfiguration
 io.github.dornol.idkit.spring.boot.IdKitEndpointAutoConfiguration
 io.github.dornol.idkit.spring.boot.IdKitJacksonAutoConfiguration
 io.github.dornol.idkit.spring.boot.IdKitHibernateAutoConfiguration
+io.github.dornol.idkit.spring.boot.IdKitWebMvcAutoConfiguration
+io.github.dornol.idkit.spring.boot.IdKitWebFluxAutoConfiguration

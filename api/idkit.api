@@ -51,6 +51,22 @@ public abstract interface class io/github/dornol/idkit/IdParser {
 	public abstract fun isValid (Ljava/lang/Object;)Z
 }
 
+public abstract interface annotation class io/github/dornol/idkit/encoding/EncodedId : java/lang/annotation/Annotation {
+	public abstract fun value ()Lio/github/dornol/idkit/encoding/LongIdEncoding;
+}
+
+public final class io/github/dornol/idkit/encoding/LongIdEncoding : java/lang/Enum {
+	public static final field BASE62 Lio/github/dornol/idkit/encoding/LongIdEncoding;
+	public static final field CROCKFORD_BASE32 Lio/github/dornol/idkit/encoding/LongIdEncoding;
+	public final fun decode (Ljava/lang/CharSequence;)J
+	public final fun encode (J)Ljava/lang/String;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public final fun getLength ()I
+	public final fun isValid (Ljava/lang/CharSequence;)Z
+	public static fun valueOf (Ljava/lang/String;)Lio/github/dornol/idkit/encoding/LongIdEncoding;
+	public static fun values ()[Lio/github/dornol/idkit/encoding/LongIdEncoding;
+}
+
 public final class io/github/dornol/idkit/flake/ClockMovedBackwardsException : java/lang/IllegalStateException {
 	public fun <init> (JJ)V
 	public final fun getDriftAmount ()J
@@ -303,6 +319,22 @@ public final class io/github/dornol/idkit/uuidv7/UuidV7Parser : io/github/dornol
 	public static final fun timestampOf (Ljava/util/UUID;)Ljava/time/Instant;
 }
 
+public final class io/github/dornol/idkit/validation/NanoIdValidator : jakarta/validation/ConstraintValidator {
+	public fun <init> ()V
+	public fun initialize (Lio/github/dornol/idkit/validation/ValidNanoId;)V
+	public synthetic fun initialize (Ljava/lang/annotation/Annotation;)V
+	public fun isValid (Ljava/lang/CharSequence;Ljakarta/validation/ConstraintValidatorContext;)Z
+	public synthetic fun isValid (Ljava/lang/Object;Ljakarta/validation/ConstraintValidatorContext;)Z
+}
+
+public final class io/github/dornol/idkit/validation/TypeIdValidator : jakarta/validation/ConstraintValidator {
+	public fun <init> ()V
+	public fun initialize (Lio/github/dornol/idkit/validation/ValidTypeId;)V
+	public synthetic fun initialize (Ljava/lang/annotation/Annotation;)V
+	public fun isValid (Ljava/lang/CharSequence;Ljakarta/validation/ConstraintValidatorContext;)Z
+	public synthetic fun isValid (Ljava/lang/Object;Ljakarta/validation/ConstraintValidatorContext;)Z
+}
+
 public final class io/github/dornol/idkit/validation/UlidValidator : jakarta/validation/ConstraintValidator {
 	public fun <init> ()V
 	public fun isValid (Ljava/lang/CharSequence;Ljakarta/validation/ConstraintValidatorContext;)Z
@@ -319,6 +351,21 @@ public final class io/github/dornol/idkit/validation/UuidV7UuidValidator : jakar
 	public fun <init> ()V
 	public synthetic fun isValid (Ljava/lang/Object;Ljakarta/validation/ConstraintValidatorContext;)Z
 	public fun isValid (Ljava/util/UUID;Ljakarta/validation/ConstraintValidatorContext;)Z
+}
+
+public abstract interface annotation class io/github/dornol/idkit/validation/ValidNanoId : java/lang/annotation/Annotation {
+	public abstract fun alphabet ()Ljava/lang/String;
+	public abstract fun groups ()[Ljava/lang/Class;
+	public abstract fun message ()Ljava/lang/String;
+	public abstract fun payload ()[Ljava/lang/Class;
+	public abstract fun size ()I
+}
+
+public abstract interface annotation class io/github/dornol/idkit/validation/ValidTypeId : java/lang/annotation/Annotation {
+	public abstract fun groups ()[Ljava/lang/Class;
+	public abstract fun message ()Ljava/lang/String;
+	public abstract fun payload ()[Ljava/lang/Class;
+	public abstract fun prefixes ()[Ljava/lang/String;
 }
 
 public abstract interface annotation class io/github/dornol/idkit/validation/ValidUlid : java/lang/annotation/Annotation {

@@ -1,3 +1,12 @@
+public final class io/github/dornol/idkit/spring/boot/EncodedIdFormatterFactory : org/springframework/format/AnnotationFormatterFactory {
+	public fun <init> ()V
+	public fun getFieldTypes ()Ljava/util/Set;
+	public fun getParser (Lio/github/dornol/idkit/encoding/EncodedId;Ljava/lang/Class;)Lorg/springframework/format/Parser;
+	public synthetic fun getParser (Ljava/lang/annotation/Annotation;Ljava/lang/Class;)Lorg/springframework/format/Parser;
+	public fun getPrinter (Lio/github/dornol/idkit/encoding/EncodedId;Ljava/lang/Class;)Lorg/springframework/format/Printer;
+	public synthetic fun getPrinter (Ljava/lang/annotation/Annotation;Ljava/lang/Class;)Lorg/springframework/format/Printer;
+}
+
 public final class io/github/dornol/idkit/spring/boot/IdKitEndpoint {
 	public fun <init> (Lio/github/dornol/idkit/IdGenerator;Lio/github/dornol/idkit/worker/WorkerIdLease;Lio/github/dornol/idkit/worker/LeaseRecoveryStatus;)V
 	public final fun info ()Ljava/util/Map;
@@ -6,6 +15,11 @@ public final class io/github/dornol/idkit/spring/boot/IdKitEndpoint {
 public final class io/github/dornol/idkit/spring/boot/IdKitEndpointAutoConfiguration {
 	public fun <init> ()V
 	public final fun idKitEndpoint (Lorg/springframework/beans/factory/ObjectProvider;Lorg/springframework/beans/factory/ObjectProvider;Lorg/springframework/beans/factory/ObjectProvider;)Lio/github/dornol/idkit/spring/boot/IdKitEndpoint;
+}
+
+public final class io/github/dornol/idkit/spring/boot/IdKitFormatters {
+	public static final field INSTANCE Lio/github/dornol/idkit/spring/boot/IdKitFormatters;
+	public static final fun register (Lorg/springframework/format/FormatterRegistry;)V
 }
 
 public final class io/github/dornol/idkit/spring/boot/IdKitGeneratorMetricsAutoConfiguration {
@@ -178,6 +192,16 @@ public final class io/github/dornol/idkit/spring/boot/IdKitProperties$Type : jav
 	public static fun values ()[Lio/github/dornol/idkit/spring/boot/IdKitProperties$Type;
 }
 
+public final class io/github/dornol/idkit/spring/boot/IdKitWebFluxAutoConfiguration {
+	public fun <init> ()V
+	public final fun idKitWebFluxConfigurer ()Lorg/springframework/web/reactive/config/WebFluxConfigurer;
+}
+
+public final class io/github/dornol/idkit/spring/boot/IdKitWebMvcAutoConfiguration {
+	public fun <init> ()V
+	public final fun idKitWebMvcConfigurer ()Lorg/springframework/web/servlet/config/annotation/WebMvcConfigurer;
+}
+
 public final class io/github/dornol/idkit/spring/boot/JdbcIdKitAutoConfiguration {
 	public fun <init> ()V
 	public final fun idGenerator (Lio/github/dornol/idkit/worker/WorkerIdLease;Lio/github/dornol/idkit/spring/boot/IdKitProperties;Lio/github/dornol/idkit/jdbc/JdbcWorkerIdLeaseStore;Ljava/util/concurrent/ScheduledExecutorService;Ljava/util/concurrent/ScheduledExecutorService;Lio/github/dornol/idkit/worker/LeaseRecoveryMetrics;Lorg/springframework/beans/factory/ObjectProvider;)Lio/github/dornol/idkit/IdGenerator;
@@ -238,5 +262,17 @@ public final class io/github/dornol/idkit/spring/boot/RedisMicrometerIdKitAutoCo
 	public fun <init> ()V
 	public final fun leaseRecoveryMetrics (Lio/micrometer/core/instrument/MeterRegistry;Lio/github/dornol/idkit/spring/boot/IdKitProperties;)Lio/github/dornol/idkit/worker/LeaseRecoveryMetrics;
 	public final fun redisLeaseMetrics (Lio/micrometer/core/instrument/MeterRegistry;Lio/github/dornol/idkit/spring/boot/IdKitProperties;)Lio/github/dornol/idkit/redis/RedisLeaseMetrics;
+}
+
+public final class io/github/dornol/idkit/spring/boot/StringToTypeIdComponentsConverter : org/springframework/core/convert/converter/Converter {
+	public fun <init> ()V
+	public synthetic fun convert (Ljava/lang/Object;)Ljava/lang/Object;
+	public fun convert (Ljava/lang/String;)Lio/github/dornol/idkit/typeid/TypeIdComponents;
+}
+
+public final class io/github/dornol/idkit/spring/boot/TypeIdComponentsToStringConverter : org/springframework/core/convert/converter/Converter {
+	public fun <init> ()V
+	public fun convert (Lio/github/dornol/idkit/typeid/TypeIdComponents;)Ljava/lang/String;
+	public synthetic fun convert (Ljava/lang/Object;)Ljava/lang/Object;
 }
 
