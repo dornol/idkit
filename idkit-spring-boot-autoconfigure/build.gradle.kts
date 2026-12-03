@@ -53,14 +53,11 @@ dependencies {
 }
 
 kotlin {
-    compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    jvmToolchain(17)
     @OptIn(org.jetbrains.kotlin.gradle.dsl.abi.ExperimentalAbiValidation::class)
     abiValidation()
 }
-java {
-    sourceCompatibility = JavaVersion.VERSION_17
-    targetCompatibility = JavaVersion.VERSION_17
-}
+java { toolchain { languageVersion.set(JavaLanguageVersion.of(17)) } }
 tasks.test {
     useJUnitPlatform()
     exclude("**/*IntegrationTest.class")

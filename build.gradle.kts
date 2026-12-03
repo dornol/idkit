@@ -1,5 +1,3 @@
-import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
-
 plugins {
     kotlin("jvm") version "2.4.10"
     id("java")
@@ -124,20 +122,14 @@ tasks.register("verifyPublicationModules") {
     }
 }
 kotlin {
-    jvmToolchain(11)
+    jvmToolchain(17)
     @OptIn(org.jetbrains.kotlin.gradle.dsl.abi.ExperimentalAbiValidation::class)
     abiValidation()
 }
 
 java {
     toolchain {
-        languageVersion.set(JavaLanguageVersion.of(11))
-    }
-}
-
-tasks.withType<KotlinCompile> {
-    compilerOptions {
-        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_11)
+        languageVersion.set(JavaLanguageVersion.of(17))
     }
 }
 

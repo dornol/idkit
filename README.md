@@ -13,12 +13,11 @@ Provided generators:
 
 ## Project info
 
-- Language / runtime: Kotlin on JVM (Java 11 bytecode target)
+- Language / runtime: Kotlin on JVM; every module requires **Java 17+** (Java 17 bytecode)
 - Build JDK: 17 or newer; CI verifies JDK 17, 21, and 25
-- Spring Boot integration: Spring Boot 4.0+ (Spring Framework 7, Java 17); `idkit-jackson` needs
-  Jackson 3 (Java 17). The core, JDBC, Redis, and Hibernate modules still target Java 11.
+- Spring Boot integration: Spring Boot 4.0+ (Spring Framework 7); `idkit-jackson` needs Jackson 3
 - Kotlin: 2.4.10, Gradle Kotlin DSL
-- Tests: JUnit 5
+- Tests: JUnit 6
 - Coordinates: `io.github.dornol:idkit:3.2.2`
 
 > **Upgrading from 2.x?** 3.0.0 changes the default clock-regression response
@@ -262,8 +261,8 @@ Build and test locally:
 ./gradlew test      # macOS / Linux
 ```
 
-The published library targets Java 11. Building with JDK 17 or newer is recommended;
-Kotlin 2.4.10 also supports running the build on JDK 25.
+All published modules target Java 17. The build uses a Java 17 toolchain (downloaded
+automatically if missing) and runs on JDK 17 or newer, including JDK 25.
 
 Public API compatibility is checked automatically during `check` via Kotlin ABI validation for
 the core, `idkit-jdbc`, `idkit-redis`, `idkit-jackson`, `idkit-hibernate`, and
@@ -918,7 +917,7 @@ The `timestampBits` field of Flake/Snowflake has a finite range. Once exceeded, 
 
 ## Tests
 
-JUnit 5 test files:
+JUnit 6 test files:
 - `src/test/kotlin/io/github/dornol/idkit/flake/SnowflakeIdGeneratorTest.kt`
 - `src/test/kotlin/io/github/dornol/idkit/flake/FlakeIdGeneratorTest.kt`
 - `src/test/kotlin/io/github/dornol/idkit/uuidv7/UuidV7IdGeneratorTest.kt`

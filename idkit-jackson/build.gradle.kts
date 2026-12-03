@@ -13,7 +13,6 @@ repositories { mavenCentral() }
 dependencies {
     // Like every Jackson module, this one is useless without databind, so expose it as `api`.
     // Applications (and Spring Boot's dependency management) normally pin the actual version.
-    // Jackson 3 (`tools.jackson`) requires Java 17.
     api(libs.jacksonDatabind)
     testImplementation(platform(libs.junitBom))
     testImplementation(libs.junitJupiter)

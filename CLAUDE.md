@@ -20,9 +20,9 @@ On Windows, use `./gradlew.bat` instead of `./gradlew`.
 
 ## Tech Stack
 
-- **Language:** Kotlin 2.3.10, targeting JVM 11
+- **Language:** Kotlin 2.4.10, targeting JVM 17 (every module uses `jvmToolchain(17)`)
 - **Build:** Gradle with Kotlin DSL
-- **Testing:** JUnit 5
+- **Testing:** JUnit 6
 - **Logging:** SLF4J API
 - **Docs:** Dokka (generates javadocJar for Maven Central)
 - **Publishing:** Vanniktech Maven Publish plugin → Central Publishing Portal
@@ -44,8 +44,8 @@ All three parsers expose `minIdAt(instant)` / `maxIdAt(instant)` (slice-granular
 
 ### Integration modules
 
-- `idkit-jackson` — `@JsonStringId` + `IdKitJacksonModule` (Jackson 3, `tools.jackson`, Java 17). The annotation is resolved by an `AnnotationIntrospector` inserted by the module, so it does nothing without the module. Not service-loaded on purpose: Spring Boot 4 calls `findAndAddModules()` by default, which would bypass `idkit.jackson.enabled=false`.
-- `idkit-hibernate` — `@IdKitGenerated` (`@IdGeneratorType`) backed by `IdKitIdentifierGenerator`. Generators come from the Hibernate settings `idkit.hibernate.generator` / `idkit.hibernate.generators`. Compiled against Hibernate 6.6; the `testHibernate7` task re-runs the same tests on Hibernate 7.x (Java 17), so only APIs present in both lines may be used (no-arg constructor + `AnnotationBasedGenerator.initialize(annotation, member, context)`).
+- `idkit-jackson` — `@JsonStringId` + `IdKitJacksonModule` (Jackson 3, `tools.jackson`). The annotation is resolved by an `AnnotationIntrospector` inserted by the module, so it does nothing without the module. Not service-loaded on purpose: Spring Boot 4 calls `findAndAddModules()` by default, which would bypass `idkit.jackson.enabled=false`.
+- `idkit-hibernate` — `@IdKitGenerated` (`@IdGeneratorType`) backed by `IdKitIdentifierGenerator`. Generators come from the Hibernate settings `idkit.hibernate.generator` / `idkit.hibernate.generators`. Compiled against Hibernate 6.6; the `testHibernate7` task re-runs the same tests on Hibernate 7.x, so only APIs present in both lines may be used (no-arg constructor + `AnnotationBasedGenerator.initialize(annotation, member, context)`).
 - `idkit-redis` compiles against Lettuce 7.x; `integrationTestOldestLettuce` re-runs its integration tests with Lettuce forced to 6.8 (Boot 4.0's managed version), so stick to Lettuce APIs present in both.
 - Spring Boot support is Boot 4 only. `idkit-spring-boot-autoconfigure` compiles against the `spring-boot-dependencies` BOM (`springBoot` in the version catalog, the oldest supported 4.x line); `samples/spring-boot-consumer` runs on the newest Boot 4 release. Boot 4 classes live in per-feature modules (`spring-boot-health`, `spring-boot-hibernate`, `spring-boot-jackson`, `spring-boot-jdbc`, ...).
 - The compile baselines (`springBoot`, `jackson`, `hibernate` in the version catalog) are held to patch updates in `.github/dependabot.yml`; raise them deliberately, not through Dependabot.
@@ -76,7 +76,7 @@ All three parsers expose `minIdAt(instant)` / `maxIdAt(instant)` (slice-granular
 
 ## CI/CD
 
-GitHub Actions workflow (`.github/workflows/maven-publish.yml`) triggers on version tags (`*.*.*`), builds with JDK 11 (Temurin), and publishes to Maven Central.
+GitHub Actions workflow (`.github/workflows/maven-publish.yml`) triggers on version tags (`*.*.*`), builds and verifies with JDK 21 (Temurin, Java 17 toolchain), and publishes to Maven Central.
 
 ## Code Conventions
 

@@ -10,13 +10,13 @@ version = rootProject.version
 
 repositories { mavenCentral() }
 
-/** Newest Hibernate line verified alongside the 6.6 compile baseline (requires Java 17). */
+/** Newest Hibernate line verified alongside the 6.6 compile baseline. */
 val hibernate7Version = "7.4.15.Final"
 
 dependencies {
     api(project(":"))
     // The JPA provider is the application's choice; compile against the oldest supported line
-    // (6.6, used by Spring Boot 3.4) and let the application bring its own Hibernate.
+    // (6.6) and let the application bring its own Hibernate (Spring Boot 4 manages 7.x).
     compileOnly(libs.hibernateCore)
     testImplementation(libs.hibernateCore)
     testImplementation(libs.h2)
@@ -26,14 +26,14 @@ dependencies {
 }
 
 kotlin {
-    jvmToolchain(11)
+    jvmToolchain(17)
     @OptIn(org.jetbrains.kotlin.gradle.dsl.abi.ExperimentalAbiValidation::class)
     abiValidation()
 }
-java { toolchain { languageVersion.set(JavaLanguageVersion.of(11)) } }
+java { toolchain { languageVersion.set(JavaLanguageVersion.of(17)) } }
 tasks.test { useJUnitPlatform() }
 
-// Re-run the same compiled tests against Hibernate 7 on a Java 17 runtime, so the generator is
+// Re-run the same compiled tests against Hibernate 7, so the generator is
 // verified on both supported Hibernate lines without a second source set.
 val hibernate7TestRuntime by configurations.creating {
     isCanBeConsumed = false
@@ -48,7 +48,6 @@ val testHibernate7 by tasks.registering(Test::class) {
     useJUnitPlatform()
     testClassesDirs = sourceSets.test.get().output.classesDirs
     classpath = sourceSets.test.get().output + sourceSets.main.get().output + hibernate7TestRuntime
-    javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(17)) })
     systemProperty("idkit.expectedHibernateMajor", "7")
     shouldRunAfter(tasks.test)
 }

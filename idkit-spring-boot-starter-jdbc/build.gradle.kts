@@ -18,11 +18,8 @@ dependencies {
     testRuntimeOnly(libs.junitLauncher)
 }
 
-kotlin { compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }
-java {
-    sourceCompatibility = JavaVersion.VERSION_17
-    targetCompatibility = JavaVersion.VERSION_17
-}
+kotlin { jvmToolchain(17) }
+java { toolchain { languageVersion.set(JavaLanguageVersion.of(17)) } }
 tasks.test { useJUnitPlatform() }
 
 mavenPublishing {
