@@ -1,6 +1,7 @@
 package io.github.dornol.idkit.uuidv7
 
 import io.github.dornol.idkit.IdParser
+import io.github.dornol.idkit.epochMillisFloor
 import java.time.Instant
 import java.util.UUID
 
@@ -100,6 +101,50 @@ object UuidV7Parser : IdParser<UUID, UuidV7Components> {
         randomBits = randomBitsOf(value),
     )
 
+    /**
+     * Returns the smallest UUID v7 for the millisecond containing [instant]: its timestamp, the
+     * version and variant bits, and every other bit zero.
+     *
+     * Together with [maxIdAt] this turns a time range into a key range over a UUID v7 column:
+     * `WHERE id BETWEEN :minIdAt(from) AND :maxIdAt(to)` (inclusive) or
+     * `id >= :minIdAt(from) AND id < :minIdAt(to)` (half-open). The bounds assume the column
+     * orders UUIDs by their 16 bytes, as PostgreSQL `uuid` and `BINARY(16)` columns do. SQL
+     * Server's `uniqueidentifier` uses a different byte order, so store v7 ids there as
+     * `BINARY(16)` for range queries. [UUID.compareTo] agrees with byte order for v7 values
+     * until the year 6429, when the timestamp's top bit flips the signed comparison.
+     *
+     * The generator keeps the last timestamp when the clock moves backwards, so an id can carry
+     * a timestamp slightly later than the instant it was generated at.
+     *
+     * Sub-millisecond precision of [instant] is truncated.
+     *
+     * @throws IllegalArgumentException if [instant] is before the Unix epoch or after the last
+     *   millisecond a 48-bit timestamp can represent (year 10889).
+     * @since 4.0.0
+     */
+    @JvmStatic
+    fun minIdAt(instant: Instant): UUID =
+        UUID((timestampField(instant) shl 16) or VERSION_7_BITS, VARIANT_BITS)
+
+    /**
+     * Returns the largest UUID v7 for the millisecond containing [instant]: its timestamp, the
+     * version and variant bits, and every other bit set. See [minIdAt] for usage and caveats.
+     *
+     * @throws IllegalArgumentException if [instant] is outside the 48-bit timestamp range.
+     * @since 4.0.0
+     */
+    @JvmStatic
+    fun maxIdAt(instant: Instant): UUID =
+        UUID((timestampField(instant) shl 16) or VERSION_7_BITS or COUNTER_MASK, VARIANT_BITS or RANDOM_BITS_MASK)
+
+    private fun timestampField(instant: Instant): Long {
+        val millis = epochMillisFloor(instant)
+        require(millis in 0..MAX_TIMESTAMP) {
+            "Instant $instant is outside the 48-bit UUID v7 timestamp range"
+        }
+        return millis
+    }
+
     private fun requireValid(uuid: UUID) {
         require(isValid(uuid)) {
             "Not a valid UUID v7: version=${uuid.version()}, variant=${uuid.variant()}"
@@ -108,4 +153,7 @@ object UuidV7Parser : IdParser<UUID, UuidV7Components> {
 
     private const val COUNTER_MASK = 0xFFFL
     private const val RANDOM_BITS_MASK = 0x3FFFFFFFFFFFFFFFL
+    private const val VERSION_7_BITS = 0x7000L
+    private const val VARIANT_BITS = Long.MIN_VALUE // 0b10 in the top two bits of lsb
+    private const val MAX_TIMESTAMP = (1L shl 48) - 1
 }

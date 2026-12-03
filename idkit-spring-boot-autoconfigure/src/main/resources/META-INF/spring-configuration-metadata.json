@@ -19,6 +19,11 @@
       "name": "idkit.redis",
       "type": "io.github.dornol.idkit.spring.boot.IdKitProperties$Redis",
       "description": "Redis worker lease settings."
+    },
+    {
+      "name": "idkit.jackson",
+      "type": "io.github.dornol.idkit.spring.boot.IdKitProperties$Jackson",
+      "description": "Jackson integration settings (requires idkit-jackson)."
     }
   ],
   "properties": [
@@ -60,7 +65,10 @@
     { "name": "idkit.jdbc.clock-skew-allowance", "type": "java.time.Duration", "defaultValue": "1s", "description": "Delay before reusing an expired JDBC lease row to absorb clock skew." },
     { "name": "idkit.jdbc.data-source-bean-name", "type": "java.lang.String", "description": "Optional Spring DataSource bean name dedicated to IDKit leases." },
     { "name": "idkit.redis.uri", "type": "java.lang.String", "defaultValue": "redis://localhost:6379", "description": "Redis URI." },
-    { "name": "idkit.redis.key-prefix", "type": "java.lang.String", "defaultValue": "idkit:worker", "description": "Redis key prefix." }
+    { "name": "idkit.redis.key-prefix", "type": "java.lang.String", "defaultValue": "idkit:worker", "description": "Redis key prefix." },
+    { "name": "idkit.jackson.enabled", "type": "java.lang.Boolean", "defaultValue": true, "description": "Register the idkit Jackson module (requires idkit-jackson) so @JsonStringId takes effect." },
+    { "name": "idkit.jackson.all-longs-as-strings", "type": "java.lang.Boolean", "defaultValue": false, "description": "Write every Long as a JSON string, not only @JsonStringId properties." },
+    { "name": "idkit.hibernate.enabled", "type": "java.lang.Boolean", "defaultValue": true, "description": "Expose IdGenerator beans to Hibernate for @IdKitGenerated identifiers (requires idkit-hibernate)." }
   ],
   "hints": [
     { "name": "idkit.backend", "values": [{ "value": "jdbc" }, { "value": "redis" }] },

@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking:** the Spring Boot modules (`idkit-spring-boot-autoconfigure`, the starters) require
+  **Spring Boot 4.0+** (Spring Framework 7, Java 17) and no longer support Spring Boot 3. They are
+  compiled against Boot 4.0 and verified with 4.2. `idkitHealthIndicator` is now a
+  `org.springframework.boot.health.contributor.HealthIndicator` (Boot 4's health module). The core,
+  JDBC, Redis, and Hibernate modules keep their Java 11 baseline and do not depend on Spring.
+- `idkit-redis` is now verified against Lettuce 6.8 (the version Spring Boot 4.0 manages) in
+  addition to the 7.x line it is compiled against, so Boot 4.0 applications whose dependency
+  management pins Lettuce 6.8 are covered.
 - **Breaking:** `WorkerIdSource` helpers default to `bits = 5` (`WorkerIdSource.DEFAULT_BITS`),
   the worker-id width of `SnowflakeIdGenerator`, instead of 10. Default results now fit a default
   Snowflake generator; pass `bits = 10` (or your layout's `workerIdBits`) to keep the old range.
@@ -43,6 +51,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `RecoveringLeasedIdGenerator.create(...)` overload exposing `recoveryScheduler`,
   `recoveryRetryJitterMillis`, and `recoveryMaxRetryDelayMillis` to Java callers.
 - `UlidParser.canonicalize(ulid)` returns the canonical uppercase form of a valid ULID.
+- `FlakeIdParser`, `UlidParser`, and `UuidV7Parser` gain `minIdAt(instant)` / `maxIdAt(instant)`,
+  the smallest and largest id of the time slice containing an instant, for turning a time range
+  into a primary-key range (`WHERE id >= minIdAt(from) AND id < minIdAt(to)`).
+- New module `idkit-jackson`: `@JsonStringId` writes `Long` ids (and `long[]`, collections, map
+  values of `Long`) as JSON strings so JavaScript clients keep every digit, and reads them back
+  from strings or numbers with strict validation. `IdKitJacksonModule(allLongsAsStrings = true)`
+  applies this to every `Long`. Targets Jackson 3 (`tools.jackson`). Registered automatically by
+  Spring Boot (`idkit.jackson.enabled`, `idkit.jackson.all-longs-as-strings`); deliberately not
+  service-loaded, so `findAndAddModules()` does not override `idkit.jackson.enabled=false`.
+- New module `idkit-hibernate`: `@IdKitGenerated` / `@IdKitGenerated("name")` assigns entity ids
+  from shared idkit generators, configured through the `idkit.hibernate.generator(s)` Hibernate
+  settings (`IdKitHibernate.settings(...)`). Spring Boot exposes the `IdGenerator` beans
+  automatically (`idkit.hibernate.enabled`). Supports Hibernate 6.6 and 7.x.
 
 ### Removed
 

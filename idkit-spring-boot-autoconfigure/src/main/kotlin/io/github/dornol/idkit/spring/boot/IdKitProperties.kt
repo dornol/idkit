@@ -29,6 +29,7 @@ class IdKitProperties {
     var generator: Generator = Generator()
     var jdbc: Jdbc = Jdbc()
     var redis: Redis = Redis()
+    var jackson: Jackson = Jackson()
 
     enum class Backend { JDBC, REDIS }
 
@@ -80,6 +81,11 @@ class IdKitProperties {
     class Redis {
         var uri: String = "redis://localhost:6379"
         var keyPrefix: String = "idkit:worker"
+    }
+
+    class Jackson {
+        /** Write every `Long` as a JSON string, not only `@JsonStringId` properties. */
+        var allLongsAsStrings: Boolean = false
     }
 
     enum class Dialect { POSTGRESQL, MYSQL, MARIADB, MSSQL, ORACLE }

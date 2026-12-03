@@ -7,7 +7,7 @@ import io.github.dornol.idkit.ulid.UlidIdGenerator
 import io.github.dornol.idkit.uuidv7.UuidV7IdGenerator
 import io.github.dornol.idkit.worker.WorkerIdLease
 import io.github.dornol.idkit.worker.LeaseRecoveryStatus
-import org.springframework.boot.actuate.health.HealthIndicator
+import org.springframework.boot.health.contributor.HealthIndicator
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.assertThrows
@@ -116,7 +116,7 @@ class IdKitAutoConfigurationTest {
 
     @Test
     fun `does not replace a user supplied health indicator`() {
-        val custom = HealthIndicator { org.springframework.boot.actuate.health.Health.unknown().build() }
+        val custom = HealthIndicator { org.springframework.boot.health.contributor.Health.unknown().build() }
         ApplicationContextRunner()
             .withConfiguration(AutoConfigurations.of(IdKitHealthAutoConfiguration::class.java))
             .withBean(WorkerIdLease::class.java, Supplier {
@@ -155,7 +155,7 @@ class IdKitAutoConfigurationTest {
             .withBean(LeaseRecoveryStatus::class.java, Supplier { status })
             .withPropertyValues("idkit.health.enabled=true")
             .run { context ->
-                val health = context.getBean(HealthIndicator::class.java).health()
+                val health = context.getBean(HealthIndicator::class.java).health()!!
                 assertEquals("DOWN", health.status.code)
                 assertEquals("worker identity lease recovery is in progress", health.details["reason"])
                 assertEquals(3L, health.details["recoveryAttempts"])

@@ -15,6 +15,8 @@ Provided generators:
 
 - Language / runtime: Kotlin on JVM (Java 11 bytecode target)
 - Build JDK: 17 or newer; CI verifies JDK 17, 21, and 25
+- Spring Boot integration: Spring Boot 4.0+ (Spring Framework 7, Java 17); `idkit-jackson` needs
+  Jackson 3 (Java 17). The core, JDBC, Redis, and Hibernate modules still target Java 11.
 - Kotlin: 2.4.10, Gradle Kotlin DSL
 - Tests: JUnit 5
 - Coordinates: `io.github.dornol:idkit:3.2.2`
@@ -196,7 +198,8 @@ application has the required DDL permissions. If the application has multiple JD
 set `idkit.jdbc.data-source-bean-name` to the bean dedicated to lease storage. The Redis starter
 creates an IDKit-specific client and connection from `idkit.redis.uri` even when the application
 already has its own Redis client, so the lease store can run on a separate Redis instance or
-cluster. `snowflake`
+cluster. The Redis module works with Lettuce 6.8 (Spring Boot 4.0's managed version) and 7.x.
+`snowflake`
 keeps the standard 41/5/5 layout, while `flake` applies the configured timestamp, datacenter,
 worker, and sequence bit layout across the 64-bit ID. When Spring Boot Actuator is present,
 `idkitHealthIndicator` reports the lease state; when Micrometer is present, lease lifecycle
@@ -263,7 +266,8 @@ The published library targets Java 11. Building with JDK 17 or newer is recommen
 Kotlin 2.4.10 also supports running the build on JDK 25.
 
 Public API compatibility is checked automatically during `check` via Kotlin ABI validation for
-the core, `idkit-jdbc`, `idkit-redis`, and `idkit-spring-boot-autoconfigure` modules (reference
+the core, `idkit-jdbc`, `idkit-redis`, `idkit-jackson`, `idkit-hibernate`, and
+`idkit-spring-boot-autoconfigure` modules (reference
 dumps live in each module's `api/` directory). When an intentional public API change is made,
 review it and update the reference dumps with `./gradlew updateKotlinAbi`.
 
@@ -433,6 +437,37 @@ parts.randomBits // 62-bit rand_b field
 
 For Java callers, the common Snowflake configuration is also available through
 `SnowflakeIdGenerator.create(workerId, datacenterId)`.
+
+### Time-range queries
+
+Time-ordered ids double as a creation-time index. `minIdAt` / `maxIdAt` turn an `Instant` into the
+smallest and largest id any generator with that layout can emit in the containing millisecond (or
+time slice), so "rows created in this window" becomes a primary-key range scan:
+
+```kotlin
+val parser = FlakeIdParser.of(snowflake)            // same layout, divisor, and epoch
+val from = Instant.parse("2026-12-01T00:00:00Z")
+val to = Instant.parse("2026-12-02T00:00:00Z")
+
+// half-open [from, to)
+jdbc.query("SELECT * FROM orders WHERE id >= ? AND id < ?", parser.minIdAt(from), parser.minIdAt(to))
+// inclusive [from, to]
+jdbc.query("SELECT * FROM orders WHERE id BETWEEN ? AND ?", parser.minIdAt(from), parser.maxIdAt(to))
+
+UlidParser.minIdAt(from)     // "01JE..." + "0000000000000000"
+UuidV7Parser.maxIdAt(to)     // xxxxxxxx-xxxx-7fff-bfff-ffffffffffff
+```
+
+- Bounds are slice-granular: with `timestampDivisor > 1` the whole slice containing the instant is
+  included. Sub-millisecond precision is truncated.
+- Ids carry the generator's internal timestamp, which can run slightly ahead of the wall clock
+  (a borrowed Snowflake slice, or a clock regression absorbed by any generator), so an id created
+  just before a bound may land just after it.
+- ULID bounds compare correctly against the canonical uppercase form under a binary collation.
+  UUID v7 bounds assume byte-order comparison (PostgreSQL `uuid`, `BINARY(16)`); SQL Server's
+  `uniqueidentifier` sorts differently.
+- Instants before the layout's epoch or beyond its last representable timestamp throw
+  `IllegalArgumentException`.
 
 ### Distributed worker identity
 
@@ -767,6 +802,81 @@ data class CreateOrderRequest(
 - `@ValidUlid` — checks the value is a 26-character Crockford Base32 encoded ULID.
 - `@ValidUuidV7` — checks the value is a UUID (or UUID string) with `version() == 7`.
 - `null` is accepted by both; compose with `@NotNull` if you need to reject it.
+
+## JSON: Long ids for JavaScript clients (`idkit-jackson`)
+
+Snowflake ids exceed `2^53 - 1`, the largest integer a JavaScript number holds exactly, so a browser
+reading `{"id": 1846082910928265217}` gets `1846082910928265200`. The Jackson module writes
+annotated ids as strings and reads them back from strings or numbers:
+
+```kotlin
+dependencies {
+    implementation("io.github.dornol:idkit-jackson:<version>")
+}
+```
+
+```kotlin
+class OrderDto(
+    @field:JsonStringId val id: Long,              // "1846082910928265217"
+    @field:JsonStringId val relatedIds: List<Long>, // ["1846...", "1846..."]
+    val quantity: Long,                             // 3 (unchanged)
+)
+
+val mapper = JsonMapper.builder().addModule(IdKitJacksonModule()).build()
+```
+
+- Works on `Long`/`long`, `long[]`, and collections, object arrays, or map values of `Long`.
+  Annotating any other type fails when Jackson builds the serializer.
+- Reading accepts a JSON integer or a canonical decimal string (`"123"`, `"-5"`) even when scalar
+  coercion is disabled, and rejects floats, blanks, `+`, leading zeros, and out-of-range values.
+- `IdKitJacksonModule(allLongsAsStrings = true)` applies the same representation to every `Long`.
+- With Spring Boot it is registered automatically; set `idkit.jackson.all-longs-as-strings: true`
+  for the global mode or `idkit.jackson.enabled: false` to opt out. Elsewhere add it explicitly:
+  it is intentionally not picked up by `findAndAddModules()`, which Spring Boot 4 calls by default
+  and which would otherwise override `idkit.jackson.enabled: false`.
+- Targets Jackson 3 (`tools.jackson`, Java 17).
+
+## JPA / Hibernate identifiers (`idkit-hibernate`)
+
+`@IdKitGenerated` fills an entity id from an idkit generator on `persist`, sharing the
+application's generator (and worker lease) instead of creating one per entity:
+
+```kotlin
+dependencies {
+    implementation("io.github.dornol:idkit-hibernate:<version>")
+}
+```
+
+```kotlin
+@Entity
+class Order {
+    @Id @IdKitGenerated
+    var id: Long? = null
+}
+
+@Entity
+class Invoice {
+    @Id @IdKitGenerated("invoiceIds")   // a named generator
+    var id: Long? = null
+}
+```
+
+With Spring Boot nothing else is needed: the unique (or `@Primary`) `IdGenerator` bean is the
+default, and every `IdGenerator` bean is selectable by bean name. Without Spring, pass the
+generators as Hibernate settings:
+
+```kotlin
+StandardServiceRegistryBuilder()
+    .applySettings(IdKitHibernate.settings(snowflake, mapOf("invoiceIds" to invoiceIds)))
+```
+
+- The id type must match the generator: `Long`/`long` for Snowflake/Flake, `UUID` for UUID v7,
+  `String` for ULID/NanoID. Mismatches and unknown names fail when the `SessionFactory` starts
+  (generically typed wrappers such as `RecoveringLeasedIdGenerator` are checked on insert).
+- A generator that fails closed (lost lease) aborts the insert with
+  `IdentifierGenerationException`, keeping the original exception as its cause.
+- Supports Hibernate 6.6 and 7.x (Spring Boot 4 uses 7.x); `hibernate-core` is not pulled in
+  transitively. `idkit.hibernate.enabled: false` disables the Spring integration.
 
 ## Behavior and caveats
 

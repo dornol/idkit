@@ -15,7 +15,7 @@ import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.postgresql.ds.PGSimpleDataSource
-import org.springframework.boot.actuate.health.HealthIndicator
+import org.springframework.boot.health.contributor.HealthIndicator
 import org.springframework.boot.autoconfigure.AutoConfigurations
 import org.springframework.boot.test.context.runner.ApplicationContextRunner
 import org.testcontainers.DockerClientFactory
@@ -106,7 +106,7 @@ class IdKitSpringBootIntegrationTest {
                 val lease = context.getBean(io.github.dornol.idkit.worker.WorkerIdLease::class.java)
                 assertTrue(lease.isValid)
                 lease.close()
-                assertEquals("DOWN", context.getBean(HealthIndicator::class.java).health().status.code)
+                assertEquals("DOWN", context.getBean(HealthIndicator::class.java).health()!!.status.code)
             }
     }
 
@@ -212,8 +212,8 @@ class IdKitSpringBootIntegrationTest {
 
                 eventually { !lease.isValid }
                 assertThrows<IllegalStateException> { generator.nextId() }
-                assertEquals("DOWN", health.health().status.code)
-                eventually { health.health().status.code == "UP" }
+                assertEquals("DOWN", health.health()!!.status.code)
+                eventually { health.health()!!.status.code == "UP" }
 
                 val recoveredLease = context.getBean(io.github.dornol.idkit.worker.LeaseRecoveryStatus::class.java).currentLease
                 assertEquals(1, recoveredLease.workerId)

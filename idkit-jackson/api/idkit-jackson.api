@@ -1,0 +1,11 @@
+public final class io/github/dornol/idkit/jackson/IdKitJacksonModule : tools/jackson/databind/module/SimpleModule {
+	public fun <init> ()V
+	public fun <init> (Z)V
+	public synthetic fun <init> (ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getAllLongsAsStrings ()Z
+	public fun setupModule (Ltools/jackson/databind/JacksonModule$SetupContext;)V
+}
+
+public abstract interface annotation class io/github/dornol/idkit/jackson/JsonStringId : java/lang/annotation/Annotation {
+}
+

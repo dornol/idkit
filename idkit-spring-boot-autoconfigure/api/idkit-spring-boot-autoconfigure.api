@@ -10,7 +10,17 @@ public final class io/github/dornol/idkit/spring/boot/IdKitEndpointAutoConfigura
 
 public final class io/github/dornol/idkit/spring/boot/IdKitHealthAutoConfiguration {
 	public fun <init> ()V
-	public final fun idKitHealthIndicator (Lio/github/dornol/idkit/worker/WorkerIdLease;Lorg/springframework/beans/factory/ObjectProvider;)Lorg/springframework/boot/actuate/health/HealthIndicator;
+	public final fun idKitHealthIndicator (Lio/github/dornol/idkit/worker/WorkerIdLease;Lorg/springframework/beans/factory/ObjectProvider;)Lorg/springframework/boot/health/contributor/HealthIndicator;
+}
+
+public final class io/github/dornol/idkit/spring/boot/IdKitHibernateAutoConfiguration {
+	public fun <init> ()V
+	public final fun idKitHibernatePropertiesCustomizer (Lorg/springframework/beans/factory/ObjectProvider;Lorg/springframework/beans/factory/ListableBeanFactory;)Lorg/springframework/boot/hibernate/autoconfigure/HibernatePropertiesCustomizer;
+}
+
+public final class io/github/dornol/idkit/spring/boot/IdKitJacksonAutoConfiguration {
+	public fun <init> ()V
+	public final fun idKitJacksonModule (Lio/github/dornol/idkit/spring/boot/IdKitProperties;)Lio/github/dornol/idkit/jackson/IdKitJacksonModule;
 }
 
 public final class io/github/dornol/idkit/spring/boot/IdKitProperties {
@@ -23,6 +33,7 @@ public final class io/github/dornol/idkit/spring/boot/IdKitProperties {
 	public final fun getDatacenterId ()I
 	public final fun getGenerator ()Lio/github/dornol/idkit/spring/boot/IdKitProperties$Generator;
 	public final fun getHeartbeatInterval ()Ljava/time/Duration;
+	public final fun getJackson ()Lio/github/dornol/idkit/spring/boot/IdKitProperties$Jackson;
 	public final fun getJdbc ()Lio/github/dornol/idkit/spring/boot/IdKitProperties$Jdbc;
 	public final fun getLeaseNamespace ()Ljava/lang/String;
 	public final fun getLeaseTtl ()Ljava/time/Duration;
@@ -40,6 +51,7 @@ public final class io/github/dornol/idkit/spring/boot/IdKitProperties {
 	public final fun setDatacenterId (I)V
 	public final fun setGenerator (Lio/github/dornol/idkit/spring/boot/IdKitProperties$Generator;)V
 	public final fun setHeartbeatInterval (Ljava/time/Duration;)V
+	public final fun setJackson (Lio/github/dornol/idkit/spring/boot/IdKitProperties$Jackson;)V
 	public final fun setJdbc (Lio/github/dornol/idkit/spring/boot/IdKitProperties$Jdbc;)V
 	public final fun setLeaseNamespace (Ljava/lang/String;)V
 	public final fun setLeaseTtl (Ljava/time/Duration;)V
@@ -96,6 +108,12 @@ public final class io/github/dornol/idkit/spring/boot/IdKitProperties$Generator 
 	public final fun setType (Lio/github/dornol/idkit/spring/boot/IdKitProperties$Type;)V
 	public final fun setUuidV7CounterMode (Lio/github/dornol/idkit/uuidv7/UuidV7CounterMode;)V
 	public final fun setWorkerIdBits (I)V
+}
+
+public final class io/github/dornol/idkit/spring/boot/IdKitProperties$Jackson {
+	public fun <init> ()V
+	public final fun getAllLongsAsStrings ()Z
+	public final fun setAllLongsAsStrings (Z)V
 }
 
 public final class io/github/dornol/idkit/spring/boot/IdKitProperties$Jdbc {

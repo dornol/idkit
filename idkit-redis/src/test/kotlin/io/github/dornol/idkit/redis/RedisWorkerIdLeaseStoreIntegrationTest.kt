@@ -62,6 +62,14 @@ class RedisWorkerIdLeaseStoreIntegrationTest {
     }
 
     @Test
+    fun `runs against the expected Lettuce version`() {
+        // Set by integrationTestOldestLettuce; proves the forced version is really on the classpath.
+        val expected = System.getProperty("idkit.expectedLettuceVersion") ?: return
+        val jar = RedisClient::class.java.protectionDomain.codeSource.location.path
+        assertTrue(jar.contains(expected), "expected Lettuce $expected but loaded $jar")
+    }
+
+    @Test
     fun `acquire is atomic and conflicting worker identity is rejected`() {
         val first = store.acquireAny(workerCount = 4, datacenterId = 1, owner = "node-a", ttlMillis = 2_000)
         assertEquals(0, first.workerId)
