@@ -107,6 +107,59 @@ Maven:
 </dependency>
 ```
 
+### Aligning several modules with the BOM
+
+When you use more than one idkit module (for example the JDBC starter plus `idkit-jackson` and
+`idkit-hibernate`), import `idkit-bom` once and leave the module versions out, so every idkit
+artifact stays on the same release:
+
+```kotlin
+dependencies {
+    implementation(platform("io.github.dornol:idkit-bom:<version>"))
+    implementation("io.github.dornol:idkit-spring-boot-starter-jdbc")
+    implementation("io.github.dornol:idkit-jackson")
+    implementation("io.github.dornol:idkit-hibernate")
+}
+```
+
+```xml
+<dependencyManagement>
+  <dependencies>
+    <dependency>
+      <groupId>io.github.dornol</groupId>
+      <artifactId>idkit-bom</artifactId>
+      <version><!-- version --></version>
+      <type>pom</type>
+      <scope>import</scope>
+    </dependency>
+  </dependencies>
+</dependencyManagement>
+```
+
+The BOM only manages idkit's own modules; third-party versions (Jackson, Hibernate, Lettuce,
+Spring) stay under your build's or Spring Boot's dependency management.
+
+### Java modules (JPMS)
+
+Every idkit jar is an automatic module with a stable `Automatic-Module-Name`:
+
+| Artifact | Module name |
+|---|---|
+| `idkit` | `io.github.dornol.idkit` |
+| `idkit-jdbc` | `io.github.dornol.idkit.jdbc` |
+| `idkit-redis` | `io.github.dornol.idkit.redis` |
+| `idkit-jackson` | `io.github.dornol.idkit.jackson` |
+| `idkit-hibernate` | `io.github.dornol.idkit.hibernate` |
+| `idkit-spring-boot-autoconfigure` | `io.github.dornol.idkit.spring.boot.autoconfigure` |
+| `idkit-spring-boot-starter-jdbc` | `io.github.dornol.idkit.spring.boot.starter.jdbc` |
+| `idkit-spring-boot-starter-redis` | `io.github.dornol.idkit.spring.boot.starter.redis` |
+
+```java
+module com.example.app {
+    requires io.github.dornol.idkit;
+}
+```
+
 ### Which generator should I use?
 
 | Need | Recommended generator |

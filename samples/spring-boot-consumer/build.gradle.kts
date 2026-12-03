@@ -21,10 +21,12 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-data-jpa")
     implementation("org.springframework.boot:spring-boot-starter-jackson")
     implementation("org.springframework.boot:spring-boot-starter-actuator")
-    implementation("io.github.dornol:idkit-spring-boot-starter-jdbc:3.2.2")
-    implementation("io.github.dornol:idkit-spring-boot-starter-redis:3.2.2")
-    implementation("io.github.dornol:idkit-hibernate:3.2.2")
-    implementation("io.github.dornol:idkit-jackson:3.2.2")
+    // The idkit BOM aligns every idkit module; the composite build substitutes the local projects.
+    implementation(platform("io.github.dornol:idkit-bom:3.2.2"))
+    implementation("io.github.dornol:idkit-spring-boot-starter-jdbc")
+    implementation("io.github.dornol:idkit-spring-boot-starter-redis")
+    implementation("io.github.dornol:idkit-hibernate")
+    implementation("io.github.dornol:idkit-jackson")
 
     runtimeOnly("org.postgresql:postgresql")
 
