@@ -145,6 +145,8 @@ class OracleR2dbcWorkerIdLeaseStoreIntegrationTest : R2dbcWorkerIdLeaseStoreCont
             .build()
     }
 
+    override val probeSql = "SELECT 1 FROM DUAL"
+
     // Oracle has no BIGINT.
     override fun legacyLeaseTableSql(table: String) =
         "CREATE TABLE $table (datacenter_id NUMBER(10) NOT NULL, worker_id NUMBER(10) NOT NULL, " +
@@ -208,6 +210,9 @@ abstract class R2dbcWorkerIdLeaseStoreContract {
     /** Starts the database and returns how to connect to it. */
     protected abstract fun startDatabase(): ConnectionFactoryOptions
 
+    /** A query any session of this database can run; used to tell when logins are accepted. */
+    protected open val probeSql = "SELECT 1"
+
     /** Builds the factory the tests use; subclasses may put a pool in front of the driver. */
     protected open fun connect(options: ConnectionFactoryOptions): ConnectionFactory = ConnectionFactories.get(options)
 
@@ -234,8 +239,32 @@ abstract class R2dbcWorkerIdLeaseStoreContract {
             error("Docker is required for R2DBC integration tests")
         }
         assumeTrue(available, "Docker is unavailable; skipping R2DBC integration tests")
-        connectionFactory = connect(startDatabase())
+        val options = startDatabase()
+        awaitLogins(ConnectionFactories.get(options))
+        connectionFactory = connect(options)
         scheduler = Executors.newScheduledThreadPool(4)
+    }
+
+    /**
+     * A ready log line does not mean logins work yet: SQL Server logs it and then rejects `sa`
+     * for a moment while it finishes its first start. Wait until a session runs [probeSql].
+     */
+    private fun awaitLogins(driver: ConnectionFactory, timeout: Duration = Duration.ofMinutes(2)) {
+        val deadline = System.nanoTime() + timeout.toNanos()
+        var last: Throwable? = null
+        while (System.nanoTime() < deadline) {
+            val probe = runCatching {
+                Mono.usingWhen(
+                    Mono.from(driver.create()),
+                    { connection -> Flux.from(connection.createStatement(probeSql).execute()).flatMap { Flux.from(it.rowsUpdated) }.then() },
+                    { connection -> connection.close() },
+                ).block(Duration.ofSeconds(10))
+            }
+            if (probe.isSuccess) return
+            last = probe.exceptionOrNull()
+            Thread.sleep(500)
+        }
+        throw IllegalStateException("database did not accept logins within $timeout", last)
     }
 
     @AfterAll
