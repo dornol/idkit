@@ -69,6 +69,7 @@ class R2dbcIdKitAutoConfiguration {
     ): R2dbcWorkerIdLeaseStore {
         // Validate first, so a bad setting is reported by its property name rather than by the
         // store's constructor argument.
+        IdKitAutoConfigurationSupport.validateStoreSettings(properties)
         IdKitAutoConfigurationSupport.validateR2dbc(properties)
         val connectionFactory = applicationContext.idKitConnectionFactory(properties)
         warnIfUnpooled(connectionFactory)

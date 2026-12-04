@@ -105,7 +105,7 @@ class R2dbcFencedOperationExecutor @JvmOverloads constructor(
     private fun advanceToken(connection: Connection, resource: String, fencingToken: Long): Mono<Boolean> {
         val upsert = dialect.advanceFencingTokenSql(tableName)
             ?: return validator.advanceMySql(connection, resource, fencingToken)
-        return validator.readToken(connection, resource, lock = false)
+        return validator.readToken(connection, resource)
             .map { current -> fencingToken > current }
             .defaultIfEmpty(true)
             .flatMap { newer ->

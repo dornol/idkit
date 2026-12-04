@@ -133,8 +133,16 @@ object WorkerIdSource {
      * @throws IllegalStateException when no such interface is available (common in some
      *   container runtimes — prefer [fromPodOrdinal] or [fromEnv] in that case).
      */
-    fun fromNetworkInterface(bits: Int = DEFAULT_BITS): Int {
-        val mac = firstNonLoopbackMac()
+    fun fromNetworkInterface(bits: Int = DEFAULT_BITS): Int =
+        fromNetworkInterfaces(bits, systemNetworkInterfaces())
+
+    /** Testable core of [fromNetworkInterface]: picks the first usable MAC from [interfaces]. */
+    internal fun fromNetworkInterfaces(bits: Int, interfaces: Sequence<NetworkInterfaceView>): Int {
+        require(bits in 1..31) { "bits must be between 1 and 31, was $bits" }
+        val mac = interfaces
+            .filter { !it.isLoopback && !it.isVirtual }
+            .mapNotNull { it.hardwareAddress?.takeIf { address -> address.isNotEmpty() } }
+            .firstOrNull()
             ?: error("No non-loopback network interface with a hardware address is available")
         // Delegate to `hash` so the JLS-specified stability of `String.hashCode` carries
         // over to the MAC-derived id too. Colon-separated lowercase hex is the common MAC
@@ -143,22 +151,34 @@ object WorkerIdSource {
         return hash(mac48, bits)
     }
 
-    private val ORDINAL_SUFFIX = Regex("-(\\d+)$")
-
-    private fun localHostname(): String {
-        System.getenv("HOSTNAME")?.takeIf { it.isNotEmpty() }?.let { return it }
-        return runCatching { InetAddress.getLocalHost().hostName }.getOrNull()
-            ?: error("Cannot resolve local hostname")
+    /** The parts of a [NetworkInterface] that [fromNetworkInterface] looks at. */
+    internal interface NetworkInterfaceView {
+        val isLoopback: Boolean
+        val isVirtual: Boolean
+        val hardwareAddress: ByteArray?
     }
 
-    private fun firstNonLoopbackMac(): ByteArray? {
-        val interfaces = NetworkInterface.getNetworkInterfaces() ?: return null
-        for (iface in interfaces) {
-            if (!iface.isLoopback && !iface.isVirtual) {
-                val mac = iface.hardwareAddress
-                if (mac != null && mac.isNotEmpty()) return mac
+    /** Live interfaces, read lazily so a skipped interface's address is never queried. */
+    private fun systemNetworkInterfaces(): Sequence<NetworkInterfaceView> =
+        (NetworkInterface.getNetworkInterfaces()?.asSequence() ?: emptySequence()).map { iface ->
+            object : NetworkInterfaceView {
+                override val isLoopback: Boolean get() = iface.isLoopback
+                override val isVirtual: Boolean get() = iface.isVirtual
+                override val hardwareAddress: ByteArray? get() = iface.hardwareAddress
             }
         }
-        return null
+
+    private val ORDINAL_SUFFIX = Regex("-(\\d+)$")
+
+    private fun localHostname(): String =
+        resolveHostname(System.getenv()) { InetAddress.getLocalHost().hostName }
+
+    /**
+     * Testable core of the hostname lookup: a non-empty `HOSTNAME` in [env] wins, then
+     * [localHost]; a failing lookup is an error.
+     */
+    internal fun resolveHostname(env: Map<String, String>, localHost: () -> String?): String {
+        env["HOSTNAME"]?.takeIf { it.isNotEmpty() }?.let { return it }
+        return runCatching(localHost).getOrNull() ?: error("Cannot resolve local hostname")
     }
 }

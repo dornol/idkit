@@ -339,7 +339,8 @@ class JdbcWorkerIdLeaseStore(
                 for (workerId in 0 until workerCount) {
                     tryAcquire(workerId, datacenterId, owner, ttlMillis)?.let { return it }
                 }
-            } catch (failure: RuntimeException) {
+            } catch (failure: Exception) {
+                // Not just RuntimeException: a database outage surfaces as a checked SQLException.
                 lastFailure = failure
             }
             if (attempt + 1 < acquisitionAttempts) sleepBeforeAcquisitionRetry(acquisitionRetryDelayMillis)

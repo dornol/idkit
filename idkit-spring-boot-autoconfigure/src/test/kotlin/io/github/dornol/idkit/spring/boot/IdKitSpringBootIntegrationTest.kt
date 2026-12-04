@@ -191,6 +191,36 @@ class IdKitSpringBootIntegrationTest {
     }
 
     @Test
+    fun redisBackendWithoutWorkerIdTakesTheFirstFreeWorkerAndFailsWhenNoneIsLeft() {
+        val uri = "redis://${redis.host}:${redis.getMappedPort(6379)}"
+        val runner = ApplicationContextRunner()
+            .withConfiguration(AutoConfigurations.of(RedisIdKitAutoConfiguration::class.java))
+            .withPropertyValues(
+                "idkit.backend=redis",
+                "idkit.worker-count=2",
+                "idkit.owner=spring-redis-any",
+                "idkit.redis.uri=$uri",
+                "idkit.redis.key-prefix=test:idkit:any-worker",
+                "idkit.acquisition-attempts=2",
+                "idkit.acquisition-retry-delay=0ms",
+            )
+        runner.run { first ->
+            assertEquals(0, first.getBean(io.github.dornol.idkit.worker.WorkerIdLease::class.java).workerId)
+            runner.run { second ->
+                assertEquals(1, second.getBean(io.github.dornol.idkit.worker.WorkerIdLease::class.java).workerId)
+                runner.run { third ->
+                    val failure = checkNotNull(third.startupFailure) { "a third context must not find a free worker" }
+                    var root: Throwable = failure
+                    while (root.cause != null) root = root.cause!!
+                    assertTrue(root.message!!.contains("No worker identity is available"), root.toString())
+                }
+            }
+        }
+        // Closing the contexts released both workers.
+        runner.run { again -> assertEquals(0, again.getBean(io.github.dornol.idkit.worker.WorkerIdLease::class.java).workerId) }
+    }
+
+    @Test
     fun metricsAndHealthCanBeDisabled() {
         ApplicationContextRunner()
             .withConfiguration(

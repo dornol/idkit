@@ -127,6 +127,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `idkit.heartbeat-interval`, which now only needs to be shorter than the lease TTL.
 
 ### Fixed
+- `JdbcWorkerIdLeaseStore.acquireAny` and the Spring Boot startup acquisition
+  (`idkit.acquisition-attempts`) now retry when the database is unreachable. A JDBC outage
+  surfaces as a checked `SQLException`, which the retry loops did not catch, so the first failure
+  aborted acquisition (and application startup) without using the remaining attempts.
+- MySQL/MariaDB fencing (`JdbcFencingTokenValidator`, `JdbcFencedOperationExecutor`, and their
+  R2DBC counterparts) no longer deadlocks under concurrent token advances on one resource. The
+  token advance took a shared lock with `INSERT IGNORE` and upgraded it, so concurrent callers
+  deadlocked often enough to exhaust the conflict retries and fail with `40001`. An existing row
+  is now advanced with a conditional `UPDATE`; `INSERT IGNORE` is only used for a new resource.
+- Spring Boot: an invalid `idkit.jdbc.clock-skew-allowance`, `idkit.heartbeat-interval`, or
+  `idkit.lease-namespace` is reported by its property name for every backend, instead of by the
+  lease store's constructor argument (e.g. `clockSkewAllowanceMillis must be >= 0`).
 - `JdbcWorkerIdLeaseStore.migrationSql` for MySQL and MariaDB no longer includes
   `ALTER TABLE ... ADD COLUMN fencing_token`, which failed with a duplicate-column error on the
   new table the script itself creates. `initialize` still upgrades tables from older versions.

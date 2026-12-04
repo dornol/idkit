@@ -44,7 +44,7 @@ class R2dbcFencingTokenValidator @JvmOverloads constructor(
     /** The last accepted token for [resource], or empty when none was accepted. */
     fun currentAsync(resource: String): Mono<Long> {
         requireResource(resource)
-        return connectionFactory.withConnection { connection -> readToken(connection, resource, lock = false) }
+        return connectionFactory.withConnection { connection -> readToken(connection, resource) }
     }
 
     override fun accept(resource: String, fencingToken: Long): Boolean =
@@ -72,42 +72,57 @@ class R2dbcFencingTokenValidator @JvmOverloads constructor(
     }
 
     /**
-     * MySQL-compatible drivers disagree on the row count of a no-op duplicate-key update, so use
-     * insert-ignore and then a locked conditional update; equal tokens are rejected exactly once
-     * even under concurrent first use. Must run inside a transaction.
+     * MySQL-compatible drivers disagree on the row count of a no-op duplicate-key update, so
+     * MySQL and MariaDB do not use an upsert. Must run inside a transaction, which keeps the row
+     * locked until it ends.
+     *
+     * An existing row is advanced with a conditional `UPDATE`, which takes the row's exclusive
+     * lock directly. `INSERT IGNORE` is used only when no row was seen: on a duplicate key it takes
+     * a shared lock, and upgrading that to an exclusive lock deadlocks concurrent callers, so the
+     * common case (the row exists) must never go through it. Tokens only grow, so a token read
+     * without a lock that is already newer or equal stays that way and rejects without waiting.
+     * Every other outcome is decided by a locking conditional `UPDATE`, so equal tokens are
+     * accepted exactly once.
      */
-    internal fun advanceMySql(connection: Connection, resource: String, fencingToken: Long): Mono<Boolean> =
-        connection.update(
-            dialect,
-            "INSERT IGNORE INTO $tableName (resource_key, fencing_token) VALUES (?, ?)",
-            resource,
-            fencingToken,
-        ).flatMap { inserted ->
-            if (inserted > 0L) {
-                Mono.just(true)
-            } else {
-                readToken(connection, resource, lock = true)
-                    .flatMap { current ->
-                        if (fencingToken <= current) {
-                            Mono.just(false)
-                        } else {
-                            connection.update(
-                                dialect,
-                                "UPDATE $tableName SET fencing_token = ? WHERE resource_key = ? AND fencing_token < ?",
-                                fencingToken,
-                                resource,
-                                fencingToken,
-                            ).map { it == 1L }
-                        }
-                    }
-                    .defaultIfEmpty(false)
+    internal fun advanceMySql(connection: Connection, resource: String, fencingToken: Long): Mono<Boolean> {
+        val conditionalUpdate = Mono.defer {
+            connection.update(
+                dialect,
+                "UPDATE $tableName SET fencing_token = ? WHERE resource_key = ? AND fencing_token < ?",
+                fencingToken,
+                resource,
+                fencingToken,
+            ).map { it == 1L }
+        }
+        val insertOrDecide = Mono.defer {
+            connection.update(
+                dialect,
+                "INSERT IGNORE INTO $tableName (resource_key, fencing_token) VALUES (?, ?)",
+                resource,
+                fencingToken,
+            ).flatMap { inserted ->
+                // Not inserted: a concurrent caller created the row since the read; decide against it.
+                if (inserted > 0L) Mono.just(true) else conditionalUpdate
             }
         }
+        return conditionalUpdate.flatMap { advanced ->
+            if (advanced) {
+                Mono.just(true)
+            } else {
+                readToken(connection, resource)
+                    .flatMap { current ->
+                        // Older when read: another caller may have advanced it since, so decide under the lock.
+                        if (fencingToken <= current) Mono.just(false) else conditionalUpdate
+                    }
+                    .switchIfEmpty(insertOrDecide)
+            }
+        }
+    }
 
-    internal fun readToken(connection: Connection, resource: String, lock: Boolean): Mono<Long> =
+    internal fun readToken(connection: Connection, resource: String): Mono<Long> =
         connection.queryFirst(
             dialect,
-            "SELECT fencing_token FROM $tableName WHERE resource_key = ?" + if (lock) " FOR UPDATE" else "",
+            "SELECT fencing_token FROM $tableName WHERE resource_key = ?",
             resource,
         ) { row -> row.long(0) ?: 0L }
 

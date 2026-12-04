@@ -834,6 +834,188 @@ abstract class R2dbcWorkerIdLeaseStoreContract {
         }
     }
 
+    /**
+     * Sixteen writers on one existing row: on MySQL a token advance that took a shared lock first
+     * (insert-ignore) and upgraded it deadlocked often enough to exhaust the conflict retries.
+     */
+    @Test
+    fun `fencing validator survives a heavy burst on one existing resource`() {
+        val validator = validator()
+        assertTrue(validator.accept("hot", 1))
+        val pool = Executors.newFixedThreadPool(16)
+        try {
+            pool.invokeAll((2..256L).map { token -> Callable { validator.accept("hot", token) } })
+                .forEach { it.get(60, TimeUnit.SECONDS) } // rethrows any exhausted conflict
+            assertEquals(256L, validator.current("hot"))
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `fencing validator accepts one of many equal tokens on an existing resource`() {
+        val validator = validator()
+        val pool = Executors.newFixedThreadPool(8)
+        try {
+            repeat(5) { round ->
+                assertTrue(validator.accept("existing-$round", 1))
+                val accepted = pool.invokeAll((1..12).map { Callable { validator.accept("existing-$round", 5) } })
+                    .count { it.get(30, TimeUnit.SECONDS) }
+                assertEquals(1, accepted, "round $round")
+                assertEquals(5L, validator.current("existing-$round"))
+            }
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `fenced operation runs one of many equal tokens on an existing resource`() {
+        val executor = executor()
+        val (table, insert) = effects()
+        val pool = Executors.newFixedThreadPool(8)
+        try {
+            repeat(5) { round ->
+                val resource = "existing-$round"
+                assertEquals(FencedOperationResult.APPLIED, executor.execute(resource, 1) {})
+                val results = pool.invokeAll((1..12).map {
+                    Callable {
+                        executor.executeWithConnection(resource, 5) { connection -> insert(connection, resource) }
+                            .block(Duration.ofSeconds(30))
+                    }
+                }).map { it.get(60, TimeUnit.SECONDS) }
+                assertEquals(1, results.count { it == FencedOperationResult.APPLIED }, "round $round: $results")
+                assertEquals(1L, count("SELECT COUNT(*) FROM $table WHERE resource_key = '$resource'"))
+            }
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `fenced operation keeps the highest token under concurrent advances of one resource`() {
+        val table = newTable()
+        val executor = executor(table)
+        val (effectsTable, insert) = effects()
+        val pool = Executors.newFixedThreadPool(16)
+        try {
+            val results = pool.invokeAll((1..64L).map { token ->
+                Callable {
+                    executor.executeWithConnection("hot", token) { connection -> insert(connection, "hot-$token") }
+                        .block(Duration.ofSeconds(60))
+                }
+            }).map { it.get(120, TimeUnit.SECONDS) }
+            val applied = results.count { it == FencedOperationResult.APPLIED }.toLong()
+            assertEquals(64L, R2dbcFencingTokenValidator(connectionFactory, dialect, table).current("hot"))
+            assertEquals(applied, count("SELECT COUNT(*) FROM $effectsTable"), "one side effect per applied token")
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    // --- MySQL token advance under a race ------------------------------------------------------
+
+    /** Runs [sql] on its own connection, without blocking, and completes when it is done. */
+    private fun runElsewhere(sql: String): Mono<Void> = Mono.usingWhen(
+        Mono.from<Connection>(connectionFactory.create()),
+        { other -> Flux.from(other.createStatement(sql).execute()).flatMap { Mono.from(it.rowsUpdated) }.then() },
+        { other -> other.close() },
+    )
+
+    /** Wraps [connection] so [hook] runs (and completes) right before each statement executes. */
+    private fun beforeStatements(connection: Connection, hook: (String) -> Mono<Void>): Connection =
+        java.lang.reflect.Proxy.newProxyInstance(javaClass.classLoader, arrayOf(Connection::class.java)) { _, method, args ->
+            val result = try {
+                method.invoke(connection, *(args ?: emptyArray()))
+            } catch (e: java.lang.reflect.InvocationTargetException) {
+                throw e.targetException
+            }
+            if (method.name != "createStatement") return@newProxyInstance result
+            val sql = args!![0] as String
+            val statement = result as io.r2dbc.spi.Statement
+            java.lang.reflect.Proxy.newProxyInstance(javaClass.classLoader, arrayOf(io.r2dbc.spi.Statement::class.java)) { _, statementMethod, statementArgs ->
+                if (statementMethod.name == "execute") {
+                    hook(sql).thenMany(Flux.defer { statement.execute() })
+                } else {
+                    try {
+                        statementMethod.invoke(statement, *(statementArgs ?: emptyArray()))
+                    } catch (e: java.lang.reflect.InvocationTargetException) {
+                        throw e.targetException
+                    }
+                }
+            }
+        } as Connection
+
+    /**
+     * Runs the MySQL token advance for token 10 in a READ COMMITTED transaction, and runs each
+     * hook on another connection right before the next statement starting with its prefix (a
+     * `null` hook lets that occurrence pass), which forces one exact interleaving. Under MySQL's
+     * default REPEATABLE READ the first `UPDATE` holds a gap lock that makes some of these
+     * interleavings impossible; READ COMMITTED is a common setting and the one where they happen.
+     */
+    private fun raceMySqlAdvance(table: String, vararg hooks: Pair<String, String?>): Boolean {
+        org.junit.jupiter.api.Assumptions.assumeTrue(
+            dialect == R2dbcLeaseDialect.MYSQL || dialect == R2dbcLeaseDialect.MARIADB,
+            "the MySQL/MariaDB token advance only",
+        )
+        val validator = validator(table)
+        val pending = java.util.Collections.synchronizedList(hooks.toMutableList())
+        val advanced = Mono.usingWhen(
+            Mono.from<Connection>(connectionFactory.create()),
+            { connection ->
+                val raced = beforeStatements(connection) { sql ->
+                    val hook = synchronized(pending) {
+                        pending.firstOrNull { sql.startsWith(it.first) }?.also { pending.remove(it) }
+                    }
+                    hook?.second?.let { runElsewhere(it.replace("\$table", table)) } ?: Mono.empty()
+                }
+                Mono.from(connection.setTransactionIsolationLevel(io.r2dbc.spi.IsolationLevel.READ_COMMITTED))
+                    .then(Mono.from(connection.beginTransaction()))
+                    .then(validator.advanceMySql(raced, "raced", 10))
+                    .flatMap { result -> Mono.from(connection.commitTransaction()).thenReturn(result) }
+            },
+            { connection -> connection.close() },
+        ).block(Duration.ofSeconds(30))!!
+        assertTrue(pending.isEmpty(), "every hook must have run: $pending")
+        return advanced
+    }
+
+    private fun tokenIn(table: String) = R2dbcFencingTokenValidator(connectionFactory, dialect, table).current("raced")
+
+    @Test
+    fun `MySQL advance - a lower token created after the empty read is overtaken`() {
+        val table = newTable()
+        assertTrue(raceMySqlAdvance(table, "INSERT IGNORE" to "INSERT INTO \$table (resource_key, fencing_token) VALUES ('raced', 5)"))
+        assertEquals(10L, tokenIn(table))
+    }
+
+    @Test
+    fun `MySQL advance - a higher token created after the empty read wins`() {
+        val table = newTable()
+        assertFalse(raceMySqlAdvance(table, "INSERT IGNORE" to "INSERT INTO \$table (resource_key, fencing_token) VALUES ('raced', 20)"))
+        assertEquals(20L, tokenIn(table))
+    }
+
+    @Test
+    fun `MySQL advance - a lower token created after the first update is overtaken`() {
+        val table = newTable()
+        assertTrue(raceMySqlAdvance(table, "SELECT" to "INSERT INTO \$table (resource_key, fencing_token) VALUES ('raced', 5)"))
+        assertEquals(10L, tokenIn(table))
+    }
+
+    @Test
+    fun `MySQL advance - a token advanced past ours after the read wins`() {
+        val table = newTable()
+        val advanced = raceMySqlAdvance(
+            table,
+            "SELECT" to "INSERT INTO \$table (resource_key, fencing_token) VALUES ('raced', 5)",
+            "UPDATE" to null, // the first UPDATE runs undisturbed and finds no row
+            "UPDATE" to "UPDATE \$table SET fencing_token = 20 WHERE resource_key = 'raced'",
+        )
+        assertFalse(advanced)
+        assertEquals(20L, tokenIn(table))
+    }
+
     @Test
     fun `fencing validator works without blocking on a non-blocking thread`() {
         val validator = validator()
