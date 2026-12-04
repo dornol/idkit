@@ -87,6 +87,6 @@
     { "name": "idkit.generator.type", "values": [{ "value": "snowflake" }, { "value": "flake" }, { "value": "uuid_v7" }, { "value": "ulid" }, { "value": "nanoid" }] },
     { "name": "idkit.generator.uuid-v7-counter-mode", "values": [{ "value": "MONOTONIC" }, { "value": "RANDOM" }] },
     { "name": "idkit.jdbc.dialect", "values": [{ "value": "POSTGRESQL" }, { "value": "MYSQL" }, { "value": "MARIADB" }, { "value": "MSSQL" }, { "value": "ORACLE" }] },
-    { "name": "idkit.r2dbc.dialect", "values": [{ "value": "POSTGRESQL" }, { "value": "MYSQL" }, { "value": "MARIADB" }] }
+    { "name": "idkit.r2dbc.dialect", "values": [{ "value": "POSTGRESQL" }, { "value": "MYSQL" }, { "value": "MARIADB" }, { "value": "MSSQL" }, { "value": "ORACLE" }] }
   ]
 }

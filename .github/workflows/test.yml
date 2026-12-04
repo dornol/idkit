@@ -68,7 +68,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        backend: [jdbc, redis]
+        backend: [jdbc, redis, r2dbc]
     services:
       postgres:
         image: postgres:16-alpine
@@ -102,15 +102,26 @@ jobs:
         run: ./gradlew -p samples/spring-boot-consumer nativeCompile -PnativeBackend=${{ matrix.backend }} --no-daemon
 
       - name: Run native smoke check
-        # The smoke run takes well under a second; the timeout turns a hang on shutdown into a failure.
+        # The smoke run takes about a second and then exits; the timeout turns a hang into a failure.
+        # The r2dbc image is an R2DBC-only application, built with DataSourceAutoConfiguration
+        # excluded; pass the same exclusion at run time.
         run: |
+          EXTRA=()
+          if [ "${{ matrix.backend }}" = r2dbc ]; then
+            EXTRA=(--spring.autoconfigure.exclude=org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration)
+          fi
           timeout 120 samples/spring-boot-consumer/build/native/nativeCompile/idkit-spring-boot-consumer \
+            --server.port=0 \
             --spring.datasource.url=jdbc:postgresql://localhost:5432/idkit \
             --spring.datasource.username=idkit \
             --spring.jpa.hibernate.ddl-auto=create-drop \
+            --spring.r2dbc.url=r2dbc:postgresql://localhost:5432/idkit \
+            --spring.r2dbc.username=idkit \
             --idkit.backend=${{ matrix.backend }} \
             --idkit.jdbc.auto-initialize=true \
+            --idkit.r2dbc.auto-initialize=true \
             --idkit.redis.uri=redis://localhost:6379 \
+            "${EXTRA[@]}" \
             2>&1 | tee native-smoke.log
           test "${PIPESTATUS[0]}" -eq 0
           grep -q "IDKIT_SMOKE_OK backend=${{ matrix.backend }}" native-smoke.log

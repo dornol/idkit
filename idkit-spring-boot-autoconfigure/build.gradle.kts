@@ -45,6 +45,10 @@ dependencies {
     testImplementation(project(":idkit-r2dbc"))
     testImplementation("io.r2dbc:r2dbc-h2")
     testImplementation("org.postgresql:r2dbc-postgresql")
+    testImplementation("io.r2dbc:r2dbc-pool")
+    testImplementation("org.springframework:spring-r2dbc")
+    // Lets tests assert on log output (logback-test.xml keeps the console at WARN).
+    testImplementation("ch.qos.logback:logback-classic")
     testImplementation(project(":idkit-redis"))
     testImplementation(project(":idkit-jackson"))
     testImplementation(project(":idkit-hibernate"))

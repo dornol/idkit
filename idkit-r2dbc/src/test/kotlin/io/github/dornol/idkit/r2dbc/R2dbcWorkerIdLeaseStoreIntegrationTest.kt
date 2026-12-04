@@ -1,13 +1,20 @@
 package io.github.dornol.idkit.r2dbc
 
 import io.github.dornol.idkit.flake.SnowflakeIdGenerator
+import io.github.dornol.idkit.worker.FencedOperationResult
 import io.github.dornol.idkit.worker.LeaseClock
+import io.github.dornol.idkit.worker.StaleFencingTokenException
 import io.github.dornol.idkit.worker.LeasedIdGenerator
 import io.github.dornol.idkit.worker.WorkerIdLease
+import io.r2dbc.pool.ConnectionPool
+import io.r2dbc.pool.ConnectionPoolConfiguration
+import io.r2dbc.spi.Closeable
 import io.r2dbc.spi.Connection
 import io.r2dbc.spi.ConnectionFactories
 import io.r2dbc.spi.ConnectionFactory
 import io.r2dbc.spi.ConnectionFactoryMetadata
+import io.r2dbc.spi.ConnectionFactoryOptions
+import io.r2dbc.spi.R2dbcDataIntegrityViolationException
 import io.r2dbc.spi.R2dbcNonTransientResourceException
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -28,6 +35,7 @@ import org.testcontainers.containers.wait.strategy.Wait
 import org.testcontainers.utility.DockerImageName
 import reactor.core.publisher.Flux
 import reactor.core.publisher.Mono
+import reactor.core.scheduler.Schedulers
 import java.time.Duration
 import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentHashMap
@@ -39,10 +47,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
-class PostgresR2dbcWorkerIdLeaseStoreIntegrationTest : R2dbcWorkerIdLeaseStoreContract() {
+open class PostgresR2dbcWorkerIdLeaseStoreIntegrationTest : R2dbcWorkerIdLeaseStoreContract() {
     override val dialect = R2dbcLeaseDialect.POSTGRESQL
 
-    override fun startDatabase(): String {
+    override fun startDatabase(): ConnectionFactoryOptions {
         val container = start(
             GenericContainer(DockerImageName.parse("postgres:16-alpine"))
                 .withEnv("POSTGRES_DB", "idkit")
@@ -51,14 +59,14 @@ class PostgresR2dbcWorkerIdLeaseStoreIntegrationTest : R2dbcWorkerIdLeaseStoreCo
                 .withExposedPorts(5432)
                 .waitingFor(Wait.forLogMessage(".*database system is ready to accept connections.*", 2)),
         )
-        return "r2dbc:postgresql://idkit:idkit@${container.host}:${container.getMappedPort(5432)}/idkit"
+        return ConnectionFactoryOptions.parse("r2dbc:postgresql://idkit:idkit@${container.host}:${container.getMappedPort(5432)}/idkit")
     }
 }
 
 class MySqlR2dbcWorkerIdLeaseStoreIntegrationTest : R2dbcWorkerIdLeaseStoreContract() {
     override val dialect = R2dbcLeaseDialect.MYSQL
 
-    override fun startDatabase(): String {
+    override fun startDatabase(): ConnectionFactoryOptions {
         val container = start(
             GenericContainer(DockerImageName.parse("mysql:8.4"))
                 .withEnv("MYSQL_DATABASE", "idkit")
@@ -68,14 +76,14 @@ class MySqlR2dbcWorkerIdLeaseStoreIntegrationTest : R2dbcWorkerIdLeaseStoreContr
                 .withExposedPorts(3306)
                 .waitingFor(Wait.forLogMessage(".*port: 3306(\\s.*)?", 1)),
         )
-        return "r2dbc:mysql://idkit:idkit@${container.host}:${container.getMappedPort(3306)}/idkit"
+        return ConnectionFactoryOptions.parse("r2dbc:mysql://idkit:idkit@${container.host}:${container.getMappedPort(3306)}/idkit")
     }
 }
 
 class MariaDbR2dbcWorkerIdLeaseStoreIntegrationTest : R2dbcWorkerIdLeaseStoreContract() {
     override val dialect = R2dbcLeaseDialect.MARIADB
 
-    override fun startDatabase(): String {
+    override fun startDatabase(): ConnectionFactoryOptions {
         val container = start(
             GenericContainer(DockerImageName.parse("mariadb:11.8"))
                 .withEnv("MARIADB_DATABASE", "idkit")
@@ -85,17 +93,133 @@ class MariaDbR2dbcWorkerIdLeaseStoreIntegrationTest : R2dbcWorkerIdLeaseStoreCon
                 .withExposedPorts(3306)
                 .waitingFor(Wait.forLogMessage(".*port: 3306(\\s.*)?", 1)),
         )
-        return "r2dbc:mariadb://idkit:idkit@${container.host}:${container.getMappedPort(3306)}/idkit"
+        return ConnectionFactoryOptions.parse("r2dbc:mariadb://idkit:idkit@${container.host}:${container.getMappedPort(3306)}/idkit")
     }
 }
 
-/** The lease behavior every supported database must provide; one subclass per dialect. */
+class MsSqlR2dbcWorkerIdLeaseStoreIntegrationTest : R2dbcWorkerIdLeaseStoreContract() {
+    override val dialect = R2dbcLeaseDialect.MSSQL
+
+    override fun startDatabase(): ConnectionFactoryOptions {
+        val container = start(
+            GenericContainer(DockerImageName.parse("mcr.microsoft.com/mssql/server:2022-latest"))
+                .withEnv("ACCEPT_EULA", "Y")
+                .withEnv("MSSQL_SA_PASSWORD", MSSQL_PASSWORD)
+                .withEnv("MSSQL_PID", "Developer")
+                .withExposedPorts(1433)
+                .waitingFor(Wait.forLogMessage(".*SQL Server is now ready for client connections.*", 1)),
+        )
+        return ConnectionFactoryOptions.builder()
+            .option(ConnectionFactoryOptions.DRIVER, "mssql")
+            .option(ConnectionFactoryOptions.HOST, container.host)
+            .option(ConnectionFactoryOptions.PORT, container.getMappedPort(1433))
+            .option(ConnectionFactoryOptions.DATABASE, "master")
+            .option(ConnectionFactoryOptions.USER, "sa")
+            .option(ConnectionFactoryOptions.PASSWORD, MSSQL_PASSWORD)
+            .build()
+    }
+
+    private companion object {
+        const val MSSQL_PASSWORD = "IdkitTest_1234!"
+    }
+}
+
+class OracleR2dbcWorkerIdLeaseStoreIntegrationTest : R2dbcWorkerIdLeaseStoreContract() {
+    override val dialect = R2dbcLeaseDialect.ORACLE
+
+    override fun startDatabase(): ConnectionFactoryOptions {
+        val container = start(
+            GenericContainer(DockerImageName.parse("gvenzl/oracle-xe:21-slim-faststart"))
+                .withEnv("ORACLE_PASSWORD", ORACLE_PASSWORD)
+                .withExposedPorts(1521)
+                .waitingFor(Wait.forLogMessage(".*DATABASE IS READY TO USE.*", 1))
+                .withStartupTimeout(Duration.ofMinutes(5)),
+        )
+        return ConnectionFactoryOptions.builder()
+            .option(ConnectionFactoryOptions.DRIVER, "oracle")
+            .option(ConnectionFactoryOptions.HOST, container.host)
+            .option(ConnectionFactoryOptions.PORT, container.getMappedPort(1521))
+            .option(ConnectionFactoryOptions.DATABASE, "XEPDB1")
+            .option(ConnectionFactoryOptions.USER, "system")
+            .option(ConnectionFactoryOptions.PASSWORD, ORACLE_PASSWORD)
+            .build()
+    }
+
+    override val probeSql = "SELECT 1 FROM DUAL"
+
+    // Oracle has no BIGINT.
+    override fun legacyLeaseTableSql(table: String) =
+        "CREATE TABLE $table (datacenter_id NUMBER(10) NOT NULL, worker_id NUMBER(10) NOT NULL, " +
+            "owner_token VARCHAR2(512), lease_until NUMBER(19), PRIMARY KEY (datacenter_id, worker_id))"
+
+    private companion object {
+        const val ORACLE_PASSWORD = "IdkitTest_1234!"
+    }
+}
+
+/**
+ * The same contract through an r2dbc-pool `ConnectionPool`, as applications run it: pooled
+ * connections are reused across heartbeats and transactions, so state a store leaves on a
+ * connection (an open transaction, auto-commit off) would leak into the next use.
+ */
+class PooledPostgresR2dbcWorkerIdLeaseStoreIntegrationTest : PostgresR2dbcWorkerIdLeaseStoreIntegrationTest() {
+    private val driverConnections = AtomicInteger()
+
+    override fun connect(options: ConnectionFactoryOptions): ConnectionFactory {
+        val driver = ConnectionFactories.get(options)
+        val counting = object : ConnectionFactory {
+            override fun create(): Publisher<out Connection> =
+                Mono.defer { driverConnections.incrementAndGet(); Mono.from(driver.create()) }
+            override fun getMetadata(): ConnectionFactoryMetadata = driver.metadata
+        }
+        return ConnectionPool(
+            ConnectionPoolConfiguration.builder(counting)
+                .initialSize(0)
+                .maxSize(20)
+                .maxAcquireTime(Duration.ofSeconds(30))
+                .build(),
+        )
+    }
+
+    @Test
+    fun `sequential operations reuse one pooled connection and return it`() {
+        val metrics = (connectionFactory as ConnectionPool).metrics.orElseThrow()
+        val scheduler = Executors.newSingleThreadScheduledExecutor()
+        try {
+            val store = R2dbcWorkerIdLeaseStore(connectionFactory, scheduler, dialect, tableName = "idkit_r2dbc_pool_reuse")
+            store.initialize(workerCount = 2)
+            val before = driverConnections.get()
+            repeat(20) {
+                val lease = checkNotNull(store.tryAcquire(0, 0, "pool-$it", 60_000))
+                lease.close()
+                store.inspect(0, 0)
+            }
+            assertTrue(driverConnections.get() - before <= 1, "opened ${driverConnections.get() - before} connections")
+            assertEquals(0, metrics.acquiredSize(), "every connection must be returned to the pool")
+        } finally {
+            scheduler.shutdownNow()
+        }
+    }
+}
+
+/** The lease and fencing behavior every supported database must provide; one subclass per dialect. */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 abstract class R2dbcWorkerIdLeaseStoreContract {
     protected abstract val dialect: R2dbcLeaseDialect
 
-    /** Starts the database and returns its R2DBC URL. */
-    protected abstract fun startDatabase(): String
+    /** Starts the database and returns how to connect to it. */
+    protected abstract fun startDatabase(): ConnectionFactoryOptions
+
+    /** A query any session of this database can run; used to tell when logins are accepted. */
+    protected open val probeSql = "SELECT 1"
+
+    /** Builds the factory the tests use; subclasses may put a pool in front of the driver. */
+    protected open fun connect(options: ConnectionFactoryOptions): ConnectionFactory = ConnectionFactories.get(options)
+
+    /** A lease table as idkit versions without fencing tokens created it. */
+    protected open fun legacyLeaseTableSql(table: String) =
+        "CREATE TABLE $table (datacenter_id INTEGER NOT NULL, worker_id INTEGER NOT NULL, " +
+            "owner_token VARCHAR(512), lease_until BIGINT, PRIMARY KEY (datacenter_id, worker_id))"
 
     private val containers = mutableListOf<GenericContainer<*>>()
     protected lateinit var connectionFactory: ConnectionFactory
@@ -115,13 +239,39 @@ abstract class R2dbcWorkerIdLeaseStoreContract {
             error("Docker is required for R2DBC integration tests")
         }
         assumeTrue(available, "Docker is unavailable; skipping R2DBC integration tests")
-        connectionFactory = ConnectionFactories.get(startDatabase())
+        val options = startDatabase()
+        awaitLogins(ConnectionFactories.get(options))
+        connectionFactory = connect(options)
         scheduler = Executors.newScheduledThreadPool(4)
+    }
+
+    /**
+     * A ready log line does not mean logins work yet: SQL Server logs it and then rejects `sa`
+     * for a moment while it finishes its first start. Wait until a session runs [probeSql].
+     */
+    private fun awaitLogins(driver: ConnectionFactory, timeout: Duration = Duration.ofMinutes(2)) {
+        val deadline = System.nanoTime() + timeout.toNanos()
+        var last: Throwable? = null
+        while (System.nanoTime() < deadline) {
+            val probe = runCatching {
+                Mono.usingWhen(
+                    Mono.from(driver.create()),
+                    { connection -> Flux.from(connection.createStatement(probeSql).execute()).flatMap { Flux.from(it.rowsUpdated) }.then() },
+                    { connection -> connection.close() },
+                ).block(Duration.ofSeconds(10))
+            }
+            if (probe.isSuccess) return
+            last = probe.exceptionOrNull()
+            Thread.sleep(500)
+        }
+        throw IllegalStateException("database did not accept logins within $timeout", last)
     }
 
     @AfterAll
     fun stopContainer() {
         if (::scheduler.isInitialized) scheduler.shutdownNow()
+        (if (::connectionFactory.isInitialized) connectionFactory as? Closeable else null)
+            ?.let { Mono.from(it.close()).block(Duration.ofSeconds(10)) }
         containers.asReversed().forEach { it.stop() }
     }
 
@@ -235,10 +385,7 @@ abstract class R2dbcWorkerIdLeaseStoreContract {
     @Test
     fun `initialize adds the fencing column to a table from an older idkit`() {
         val table = newTable()
-        sql(
-            "CREATE TABLE $table (datacenter_id INTEGER NOT NULL, worker_id INTEGER NOT NULL, " +
-                "owner_token VARCHAR(512), lease_until BIGINT, PRIMARY KEY (datacenter_id, worker_id))",
-        )
+        sql(legacyLeaseTableSql(table))
         val store = store(table)
         store.initialize(1, 0)
         store.initialize(1, 0)
@@ -385,7 +532,7 @@ abstract class R2dbcWorkerIdLeaseStoreContract {
         val store = store(
             table,
             failureListener = { _, _, cause -> failures += cause },
-            heartbeatIntervalMillis = 50,
+            heartbeatIntervalMillis = 200,
         )
         store.initialize(1, 0)
         val lease = store.tryAcquire(0, 0, "victim", 30_000)!!
@@ -610,5 +757,188 @@ abstract class R2dbcWorkerIdLeaseStoreContract {
         assertNotEquals(a.datacenterId, b.datacenterId)
         a.close()
         b.close()
+    }
+
+    // --- Fencing -------------------------------------------------------------------------------
+
+    private fun validator(table: String = newTable()) =
+        R2dbcFencingTokenValidator(connectionFactory, dialect, table).also { it.initialize() }
+
+    private fun executor(table: String = newTable()) =
+        R2dbcFencedOperationExecutor(connectionFactory, dialect, table).also { it.initialize() }
+
+    /** A side-effect table plus a function that inserts one row into it on the given connection. */
+    private fun effects(): Pair<String, (Connection, String) -> Publisher<*>> {
+        val table = newTable() + "_fx"
+        sql("CREATE TABLE $table (resource_key VARCHAR(200) NOT NULL)")
+        return table to { connection, resource ->
+            connection.createStatement(dialect.render("INSERT INTO $table (resource_key) VALUES (?)"))
+                .bind(0, resource)
+                .execute()
+        }
+    }
+
+    private fun count(sql: String): Long = Mono.usingWhen(
+        Mono.from<Connection>(connectionFactory.create()),
+        { connection ->
+            Flux.from(connection.createStatement(sql).execute())
+                .flatMap { result -> Flux.from(result.map { row, _ -> (row.get(0) as Number).toLong() }) }
+                .next()
+        },
+        { connection -> connection.close() },
+    ).block(Duration.ofSeconds(10))!!
+
+    @Test
+    fun `fencing validator accepts only strictly newer tokens`() {
+        val validator = validator()
+        validator.initialize()
+        assertNull(validator.current("resource"))
+        assertTrue(validator.accept("resource", 10))
+        assertFalse(validator.accept("resource", 10))
+        assertFalse(validator.accept("resource", 9))
+        assertEquals(10L, validator.current("resource"))
+        assertTrue(validator.accept("resource", 11))
+        assertEquals(11L, validator.current("resource"))
+        assertTrue(validator.accept("other", 1))
+        validator.requireNewer("resource", 12)
+        val stale = assertThrows<StaleFencingTokenException> { validator.requireNewer("resource", 12) }
+        assertEquals(12L, stale.currentToken)
+    }
+
+    @Test
+    fun `fencing validator accepts an identical first token only once under contention`() {
+        val validator = validator()
+        val pool = Executors.newFixedThreadPool(8)
+        try {
+            repeat(5) { round ->
+                val accepted = pool.invokeAll((1..12).map { Callable { validator.accept("first-$round", 20) } })
+                    .count { it.get(30, TimeUnit.SECONDS) }
+                assertEquals(1, accepted, "round $round")
+            }
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `fencing validator keeps the highest token under a concurrent burst`() {
+        val validator = validator()
+        val pool = Executors.newFixedThreadPool(8)
+        try {
+            val results = pool.invokeAll((1..40L).map { token -> Callable { token to validator.accept("burst", token) } })
+                .map { it.get(30, TimeUnit.SECONDS) }
+            assertEquals(40L, validator.current("burst"))
+            assertTrue(results.single { it.first == 40L }.second)
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `fencing validator works without blocking on a non-blocking thread`() {
+        val validator = validator()
+        fun <T : Any> onParallel(mono: Mono<T>): T? = mono.subscribeOn(Schedulers.parallel()).block(Duration.ofSeconds(10))
+        assertEquals(true, onParallel(validator.acceptAsync("async", 5)), "first accept")
+        assertEquals(false, onParallel(validator.acceptAsync("async", 5)), "repeated accept")
+        assertEquals(5L, onParallel(validator.currentAsync("async")), "current")
+        assertNull(onParallel(validator.currentAsync("never-seen")), "unknown resource")
+    }
+
+    @Test
+    fun `fenced operation applies the side effect only for a newer token`() {
+        val executor = executor()
+        val (table, insert) = effects()
+        val run = { token: Long ->
+            executor.executeWithConnection("order", token) { connection -> insert(connection, "order-$token") }
+                .block(Duration.ofSeconds(10))
+        }
+        assertEquals(FencedOperationResult.APPLIED, run(5))
+        assertEquals(FencedOperationResult.REJECTED_STALE, run(5))
+        assertEquals(FencedOperationResult.REJECTED_STALE, run(4))
+        assertEquals(FencedOperationResult.APPLIED, run(6))
+        assertEquals(2L, count("SELECT COUNT(*) FROM $table"))
+    }
+
+    @Test
+    fun `a failing side effect rolls back the token`() {
+        val table = newTable()
+        val executor = executor(table)
+        val (effectsTable, insert) = effects()
+        assertThrows<IllegalStateException> {
+            executor.executeWithConnection("order", 7) { connection ->
+                Flux.from(insert(connection, "order")).then(Mono.error<Unit>(IllegalStateException("side effect failed")))
+            }.block(Duration.ofSeconds(10))
+        }
+        assertEquals(0L, count("SELECT COUNT(*) FROM $effectsTable"))
+        assertNull(R2dbcFencingTokenValidator(connectionFactory, dialect, table).current("order"))
+        val retried = executor.executeWithConnection("order", 7) { connection -> insert(connection, "order") }
+            .block(Duration.ofSeconds(10))
+        assertEquals(FencedOperationResult.APPLIED, retried)
+    }
+
+    @Test
+    fun `a conflict raised by the side effect itself is never retried`() {
+        val executor = executor()
+        val calls = AtomicInteger()
+        assertThrows<R2dbcDataIntegrityViolationException> {
+            executor.executeWithConnection("order", 3) {
+                calls.incrementAndGet()
+                Mono.error<Unit>(R2dbcDataIntegrityViolationException("duplicate", "23505", 0))
+            }.block(Duration.ofSeconds(10))
+        }
+        assertEquals(1, calls.get())
+    }
+
+    @Test
+    fun `concurrent first creation of a resource runs exactly one side effect`() {
+        val executor = executor()
+        val (table, insert) = effects()
+        val pool = Executors.newFixedThreadPool(8)
+        try {
+            repeat(5) { round ->
+                val resource = "fresh-$round"
+                val results = pool.invokeAll((1..12).map {
+                    Callable {
+                        executor.executeWithConnection(resource, 1) { connection -> insert(connection, resource) }
+                            .block(Duration.ofSeconds(30))
+                    }
+                }).map { it.get(60, TimeUnit.SECONDS) }
+                assertEquals(1, results.count { it == FencedOperationResult.APPLIED }, "round $round: $results")
+                assertEquals(1L, count("SELECT COUNT(*) FROM $table WHERE resource_key = '$resource'"))
+            }
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `the blocking executor runs a side effect only when applied`() {
+        val executor = executor()
+        val calls = AtomicInteger()
+        assertEquals(FencedOperationResult.APPLIED, executor.execute("job", 2) { calls.incrementAndGet() })
+        assertEquals(FencedOperationResult.REJECTED_STALE, executor.execute("job", 2) { calls.incrementAndGet() })
+        assertEquals(1, calls.get())
+    }
+
+    @Test
+    fun `fencing tables are shared with the lease token of an acquired lease`() {
+        val store = store()
+        store.initialize(1, 0)
+        val lease = store.tryAcquire(0, 0, "fenced", 30_000)!!
+        val executor = executor()
+        val (table, insert) = effects()
+        val result = executor.executeWithConnection("account-1", lease.fencingToken) { connection ->
+            insert(connection, "account-1")
+        }.block(Duration.ofSeconds(10))
+        assertEquals(FencedOperationResult.APPLIED, result)
+        lease.close()
+        val next = store.tryAcquire(0, 0, "next", 30_000)!!
+        assertTrue(next.fencingToken > lease.fencingToken)
+        val stale = executor.executeWithConnection("account-1", lease.fencingToken) { connection ->
+            insert(connection, "stale")
+        }.block(Duration.ofSeconds(10))
+        assertEquals(FencedOperationResult.REJECTED_STALE, stale)
+        assertEquals(1L, count("SELECT COUNT(*) FROM $table"))
+        next.close()
     }
 }

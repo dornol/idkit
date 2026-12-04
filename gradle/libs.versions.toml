@@ -20,6 +20,9 @@ reactor = "3.8.9"
 r2dbcPostgresql = "1.1.3.RELEASE"
 r2dbcMysql = "1.4.3"
 r2dbcMariadb = "1.4.2"
+r2dbcMssql = "1.0.7.RELEASE"
+r2dbcPool = "1.0.2.RELEASE"
+oracleR2dbc = "1.3.0"
 
 [libraries]
 junitBom = { module = "org.junit:junit-bom", version.ref = "junit" }
@@ -45,3 +48,6 @@ reactorCore = { module = "io.projectreactor:reactor-core", version.ref = "reacto
 r2dbcPostgresql = { module = "org.postgresql:r2dbc-postgresql", version.ref = "r2dbcPostgresql" }
 r2dbcMysql = { module = "io.asyncer:r2dbc-mysql", version.ref = "r2dbcMysql" }
 r2dbcMariadb = { module = "org.mariadb:r2dbc-mariadb", version.ref = "r2dbcMariadb" }
+r2dbcMssql = { module = "io.r2dbc:r2dbc-mssql", version.ref = "r2dbcMssql" }
+r2dbcPool = { module = "io.r2dbc:r2dbc-pool", version.ref = "r2dbcPool" }
+oracleR2dbc = { module = "com.oracle.database.r2dbc:oracle-r2dbc", version.ref = "oracleR2dbc" }

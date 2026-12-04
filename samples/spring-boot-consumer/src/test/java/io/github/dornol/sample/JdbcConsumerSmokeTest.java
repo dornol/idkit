@@ -8,6 +8,12 @@ import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.web.client.RestClient;
+import io.github.dornol.idkit.encoding.LongIdEncoding;
+import io.github.dornol.idkit.typeid.TypeIdParser;
+import java.util.UUID;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.annotation.DirtiesContext;
@@ -16,12 +22,14 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @Testcontainers
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @SpringBootTest(
     classes = ConsumerApplication.class,
+    webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
     properties = {
         "idkit.backend=jdbc",
         "idkit.jdbc.auto-initialize=true",
@@ -55,6 +63,30 @@ class JdbcConsumerSmokeTest {
 
     @Autowired
     private MeterRegistry meterRegistry;
+
+    @LocalServerPort
+    private int port;
+
+    private String get(String path) {
+        return RestClient.create("http://localhost:" + port).get().uri(path).retrieve().body(String.class);
+    }
+
+    @Test
+    void controllersBindEncodedIdsAndTypeIds() {
+        long id = idGenerator.nextId();
+        assertEquals(Long.toString(id), get("/orders/" + LongIdEncoding.BASE62.encode(id)));
+        assertEquals(Long.toString(id), get("/invoices?id=" + LongIdEncoding.CROCKFORD_BASE32.encode(id)));
+        assertThrows(HttpClientErrorException.BadRequest.class, () -> get("/orders/not-an-id"));
+
+        UUID uuid = UUID.fromString("01890a5d-ac96-774b-bcce-b302099a8057");
+        assertEquals("user:" + uuid, get("/users/" + TypeIdParser.encode("user", uuid)));
+        assertThrows(HttpClientErrorException.BadRequest.class, () -> get("/users/User_x"));
+
+        String member = SampleIdController.USER_IDS.nextId().value();
+        assertEquals(member, get("/members/" + member));
+        assertThrows(HttpClientErrorException.BadRequest.class,
+            () -> get("/members/" + TypeIdParser.encode("order", uuid)));
+    }
 
     @Test
     void leaseMetricsAreRegisteredWithBootsMeterRegistry() {

@@ -95,7 +95,7 @@ class IdKitProperties {
         var connectionFactoryBeanName: String? = null
     }
 
-    enum class R2dbcDialect { POSTGRESQL, MYSQL, MARIADB }
+    enum class R2dbcDialect { POSTGRESQL, MYSQL, MARIADB, MSSQL, ORACLE }
 
     class Redis {
         var uri: String = "redis://localhost:6379"

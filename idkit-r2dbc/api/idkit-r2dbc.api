@@ -20,9 +20,38 @@ public final class io/github/dornol/idkit/r2dbc/NoopR2dbcLeaseMetrics : io/githu
 	public fun released ()V
 }
 
+public final class io/github/dornol/idkit/r2dbc/R2dbcFencedOperationExecutor : io/github/dornol/idkit/worker/FencedOperationExecutor {
+	public fun <init> (Lio/r2dbc/spi/ConnectionFactory;)V
+	public fun <init> (Lio/r2dbc/spi/ConnectionFactory;Lio/github/dornol/idkit/r2dbc/R2dbcLeaseDialect;)V
+	public fun <init> (Lio/r2dbc/spi/ConnectionFactory;Lio/github/dornol/idkit/r2dbc/R2dbcLeaseDialect;Ljava/lang/String;)V
+	public fun <init> (Lio/r2dbc/spi/ConnectionFactory;Lio/github/dornol/idkit/r2dbc/R2dbcLeaseDialect;Ljava/lang/String;Ljava/time/Duration;)V
+	public synthetic fun <init> (Lio/r2dbc/spi/ConnectionFactory;Lio/github/dornol/idkit/r2dbc/R2dbcLeaseDialect;Ljava/lang/String;Ljava/time/Duration;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun execute (Ljava/lang/String;JLkotlin/jvm/functions/Function0;)Lio/github/dornol/idkit/worker/FencedOperationResult;
+	public final fun executeWithConnection (Ljava/lang/String;JLjava/util/function/Function;)Lreactor/core/publisher/Mono;
+	public final fun initialize ()V
+	public final fun initializeAsync ()Lreactor/core/publisher/Mono;
+}
+
+public final class io/github/dornol/idkit/r2dbc/R2dbcFencingTokenValidator : io/github/dornol/idkit/worker/FencingTokenValidator {
+	public fun <init> (Lio/r2dbc/spi/ConnectionFactory;)V
+	public fun <init> (Lio/r2dbc/spi/ConnectionFactory;Lio/github/dornol/idkit/r2dbc/R2dbcLeaseDialect;)V
+	public fun <init> (Lio/r2dbc/spi/ConnectionFactory;Lio/github/dornol/idkit/r2dbc/R2dbcLeaseDialect;Ljava/lang/String;)V
+	public fun <init> (Lio/r2dbc/spi/ConnectionFactory;Lio/github/dornol/idkit/r2dbc/R2dbcLeaseDialect;Ljava/lang/String;Ljava/time/Duration;)V
+	public synthetic fun <init> (Lio/r2dbc/spi/ConnectionFactory;Lio/github/dornol/idkit/r2dbc/R2dbcLeaseDialect;Ljava/lang/String;Ljava/time/Duration;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun accept (Ljava/lang/String;J)Z
+	public final fun acceptAsync (Ljava/lang/String;J)Lreactor/core/publisher/Mono;
+	public fun current (Ljava/lang/String;)Ljava/lang/Long;
+	public final fun currentAsync (Ljava/lang/String;)Lreactor/core/publisher/Mono;
+	public final fun initialize ()V
+	public final fun initializeAsync ()Lreactor/core/publisher/Mono;
+	public fun requireNewer (Ljava/lang/String;J)V
+}
+
 public abstract class io/github/dornol/idkit/r2dbc/R2dbcLeaseDialect : java/lang/Enum {
 	public static final field MARIADB Lio/github/dornol/idkit/r2dbc/R2dbcLeaseDialect;
+	public static final field MSSQL Lio/github/dornol/idkit/r2dbc/R2dbcLeaseDialect;
 	public static final field MYSQL Lio/github/dornol/idkit/r2dbc/R2dbcLeaseDialect;
+	public static final field ORACLE Lio/github/dornol/idkit/r2dbc/R2dbcLeaseDialect;
 	public static final field POSTGRESQL Lio/github/dornol/idkit/r2dbc/R2dbcLeaseDialect;
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public static fun valueOf (Ljava/lang/String;)Lio/github/dornol/idkit/r2dbc/R2dbcLeaseDialect;

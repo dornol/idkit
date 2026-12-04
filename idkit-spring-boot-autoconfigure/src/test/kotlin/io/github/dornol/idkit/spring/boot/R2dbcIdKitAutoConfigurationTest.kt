@@ -1,5 +1,9 @@
 package io.github.dornol.idkit.spring.boot
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import io.github.dornol.idkit.IdGenerator
 import io.github.dornol.idkit.r2dbc.NoopR2dbcLeaseMetrics
 import io.github.dornol.idkit.r2dbc.R2dbcLeaseMetrics
@@ -10,11 +14,17 @@ import io.github.dornol.idkit.worker.RecoveringLeasedIdGenerator
 import io.github.dornol.idkit.worker.WorkerIdLease
 import io.micrometer.core.instrument.MeterRegistry
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry
+import io.r2dbc.pool.ConnectionPool
+import io.r2dbc.pool.ConnectionPoolConfiguration
 import io.r2dbc.spi.Connection
 import io.r2dbc.spi.ConnectionFactories
 import io.r2dbc.spi.ConnectionFactory
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
+import org.slf4j.LoggerFactory
+import org.springframework.r2dbc.connection.TransactionAwareConnectionFactoryProxy
 import org.springframework.boot.autoconfigure.AutoConfigurations
 import org.springframework.boot.health.contributor.HealthIndicator
 import org.springframework.boot.test.context.runner.ApplicationContextRunner
@@ -171,6 +181,104 @@ class R2dbcIdKitAutoConfigurationTest {
         assertThat(primaryTables).isZero()
     }
 
+    /** Captures what [R2dbcIdKitAutoConfiguration] logs at WARN and above while [block] runs. */
+    private fun warnings(block: () -> Unit): List<String> {
+        val logger = LoggerFactory.getLogger(R2dbcIdKitAutoConfiguration::class.java) as Logger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(appender)
+        try {
+            block()
+        } finally {
+            logger.detachAppender(appender)
+        }
+        return appender.list.filter { it.level.isGreaterOrEqual(Level.WARN) }.map { it.formattedMessage }
+    }
+
+    private fun pool(factory: ConnectionFactory) =
+        ConnectionPool(ConnectionPoolConfiguration.builder(factory).maxSize(4).build())
+
+    @Test
+    fun `an unpooled ConnectionFactory is reported once at startup`() {
+        val logged = warnings {
+            runner().run { context ->
+                assertThat(context).hasNotFailed()
+                context.getBean(IdGenerator::class.java).nextId()
+            }
+        }
+        val poolWarnings = logged.filter { "without a connection pool" in it }
+        assertThat(poolWarnings).hasSize(1)
+        assertThat(poolWarnings.single()).contains("io.r2dbc:r2dbc-pool").contains("H2ConnectionFactory")
+    }
+
+    @Test
+    fun `a pooled ConnectionFactory leases without the warning`() {
+        val pooled = pool(h2())
+        try {
+            val logged = warnings {
+                runner(pooled).run { context ->
+                    assertThat(context).hasNotFailed()
+                    val ids = List(100) { context.getBean(IdGenerator::class.java).nextId() as Long }
+                    assertThat(ids).isSorted().doesNotHaveDuplicates()
+                    assertThat(context.getBean(WorkerIdLease::class.java).isValid).isTrue()
+                }
+            }
+            assertThat(logged).noneMatch { "without a connection pool" in it }
+        } finally {
+            pooled.disposeLater().block(Duration.ofSeconds(5))
+        }
+    }
+
+    @Test
+    fun `a pool behind a transaction-aware proxy counts as pooled`() {
+        val pooled = pool(h2())
+        try {
+            val logged = warnings {
+                runner(TransactionAwareConnectionFactoryProxy(pooled)).run { context ->
+                    assertThat(context).hasNotFailed()
+                }
+            }
+            assertThat(logged).noneMatch { "without a connection pool" in it }
+        } finally {
+            pooled.disposeLater().block(Duration.ofSeconds(5))
+        }
+    }
+
+    @Test
+    fun `the pool check looks at the factory idkit uses`() {
+        val pooled = pool(h2())
+        try {
+            val dedicatedPooled = warnings {
+                runner(h2())
+                    .withBean("idkitConnectionFactory", ConnectionFactory::class.java, Supplier<ConnectionFactory> { pooled })
+                    .withPropertyValues("idkit.r2dbc.connection-factory-bean-name=idkitConnectionFactory")
+                    .run { context -> assertThat(context).hasNotFailed() }
+            }
+            assertThat(dedicatedPooled).noneMatch { "without a connection pool" in it }
+
+            val dedicatedUnpooled = warnings {
+                runner(pooled)
+                    .withBean("idkitConnectionFactory", ConnectionFactory::class.java, Supplier { h2() })
+                    .withPropertyValues("idkit.r2dbc.connection-factory-bean-name=idkitConnectionFactory")
+                    .run { context -> assertThat(context).hasNotFailed() }
+            }
+            assertThat(dedicatedUnpooled).filteredOn { "without a connection pool" in it }.hasSize(1)
+        } finally {
+            pooled.disposeLater().block(Duration.ofSeconds(5))
+        }
+    }
+
+    @Test
+    fun `an application store bean skips the pool check`() {
+        val logged = warnings {
+            runner()
+                .withBean(R2dbcWorkerIdLeaseStore::class.java, Supplier {
+                    R2dbcWorkerIdLeaseStore(h2(), java.util.concurrent.Executors.newSingleThreadScheduledExecutor())
+                })
+                .run { context -> assertThat(context).hasNotFailed() }
+        }
+        assertThat(logged).noneMatch { "without a connection pool" in it }
+    }
+
     @Test
     fun `validate-schema without the table fails startup`() {
         runner()
@@ -189,6 +297,25 @@ class R2dbcIdKitAutoConfigurationTest {
         }
         runner().withPropertyValues("idkit.r2dbc.table-name=bad name").run { context ->
             assertThat(context).hasFailed()
+        }
+    }
+
+    /**
+     * The in-memory database speaks the PostgreSQL dialect only, so another dialect fails startup
+     * with its own SQL in the error, which shows the property reached the store.
+     */
+    @ParameterizedTest
+    @CsvSource(
+        "MYSQL, ENGINE=InnoDB",
+        "MARIADB, ENGINE=InnoDB",
+        "MSSQL, OBJECT_ID",
+        "ORACLE, EXECUTE IMMEDIATE",
+    )
+    fun `idkit r2dbc dialect selects the store's SQL`(dialect: String, dialectSql: String) {
+        runner().withPropertyValues("idkit.r2dbc.dialect=$dialect").run { context ->
+            assertThat(context).hasFailed()
+            val messages = generateSequence(context.startupFailure) { it.cause }.mapNotNull { it.message }.joinToString(" | ")
+            assertThat(messages).contains(dialectSql)
         }
     }
 

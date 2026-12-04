@@ -182,7 +182,9 @@ public final class io/github/dornol/idkit/spring/boot/IdKitProperties$R2dbc {
 
 public final class io/github/dornol/idkit/spring/boot/IdKitProperties$R2dbcDialect : java/lang/Enum {
 	public static final field MARIADB Lio/github/dornol/idkit/spring/boot/IdKitProperties$R2dbcDialect;
+	public static final field MSSQL Lio/github/dornol/idkit/spring/boot/IdKitProperties$R2dbcDialect;
 	public static final field MYSQL Lio/github/dornol/idkit/spring/boot/IdKitProperties$R2dbcDialect;
+	public static final field ORACLE Lio/github/dornol/idkit/spring/boot/IdKitProperties$R2dbcDialect;
 	public static final field POSTGRESQL Lio/github/dornol/idkit/spring/boot/IdKitProperties$R2dbcDialect;
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public static fun valueOf (Ljava/lang/String;)Lio/github/dornol/idkit/spring/boot/IdKitProperties$R2dbcDialect;
