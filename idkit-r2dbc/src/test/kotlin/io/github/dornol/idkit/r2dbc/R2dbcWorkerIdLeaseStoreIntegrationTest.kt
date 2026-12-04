@@ -379,7 +379,11 @@ abstract class R2dbcWorkerIdLeaseStoreContract {
         // A migration tool may re-run the script against an existing schema.
         statements.filterNot { it.startsWith("ALTER") }.forEach(::sql)
         store.validateSchema(3, 5)
-        store.tryAcquire(2, 5, "migrated", 5_000)!!.close()
+        val lease = checkNotNull(store.tryAcquire(2, 5, "migrated", 5_000)) { "the last seeded worker is free" }
+        assertEquals(1L, lease.fencingToken, "migrated rows start without a token")
+        lease.close()
+        assertNull(store.tryAcquire(3, 5, "migrated", 5_000), "no row is seeded past workerCount")
+        assertNull(store.tryAcquire(0, 4, "migrated", 5_000), "no row is seeded for another datacenter")
     }
 
     @Test
@@ -741,10 +745,17 @@ abstract class R2dbcWorkerIdLeaseStoreContract {
 
     @Test
     fun `a heartbeat interval not shorter than the TTL releases the claimed row`() {
-        val store = store(heartbeatIntervalMillis = 5_000)
+        val store = store(heartbeatIntervalMillis = 1_000)
         store.initialize(1, 0)
-        assertThrows<IllegalArgumentException> { store.tryAcquire(0, 0, "slow", 1_000) }
-        assertFalse(store.inspect(0, 0)!!.isHeld)
+        for (ttl in listOf(1_000L, 500L)) {
+            val failure = assertThrows<IllegalArgumentException> { store.tryAcquire(0, 0, "slow", ttl) }
+            assertEquals("heartbeat interval (1000 ms) must be shorter than the lease TTL ($ttl ms)", failure.message)
+            assertFalse(store.inspect(0, 0)!!.isHeld, "the row claimed before the check is released (ttl=$ttl)")
+        }
+        // The row was released, not just left to expire: a valid TTL claims it at once.
+        val lease = checkNotNull(store.tryAcquire(0, 0, "fast-enough", 1_001))
+        assertTrue(lease.isValid)
+        lease.close()
     }
 
     @Test
@@ -761,11 +772,32 @@ abstract class R2dbcWorkerIdLeaseStoreContract {
 
     // --- Fencing -------------------------------------------------------------------------------
 
-    private fun validator(table: String = newTable()) =
-        R2dbcFencingTokenValidator(connectionFactory, dialect, table).also { it.initialize() }
+    private fun validator(table: String = newTable(), factory: ConnectionFactory = connectionFactory) =
+        R2dbcFencingTokenValidator(factory, dialect, table).also { it.initialize() }
 
-    private fun executor(table: String = newTable()) =
-        R2dbcFencedOperationExecutor(connectionFactory, dialect, table).also { it.initialize() }
+    private fun executor(table: String = newTable(), factory: ConnectionFactory = connectionFactory) =
+        R2dbcFencedOperationExecutor(factory, dialect, table).also { it.initialize() }
+
+    /**
+     * Runs a burst through a pool of [maxSize] connections. These tests exercise lock contention,
+     * which needs concurrent transactions, not a fresh connection per call: hundreds of unpooled
+     * connections in a few seconds can exhaust Oracle XE's dedicated server processes on a CI
+     * runner, and the tests that follow then fail to connect.
+     */
+    private fun <R> withPool(maxSize: Int, block: (ConnectionFactory) -> R): R {
+        val pool = ConnectionPool(
+            ConnectionPoolConfiguration.builder(connectionFactory)
+                .initialSize(0)
+                .maxSize(maxSize)
+                .maxAcquireTime(Duration.ofSeconds(60))
+                .build(),
+        )
+        try {
+            return block(pool)
+        } finally {
+            pool.dispose()
+        }
+    }
 
     /** A side-effect table plus a function that inserts one row into it on the given connection. */
     private fun effects(): Pair<String, (Connection, String) -> Publisher<*>> {
@@ -840,15 +872,17 @@ abstract class R2dbcWorkerIdLeaseStoreContract {
      */
     @Test
     fun `fencing validator survives a heavy burst on one existing resource`() {
-        val validator = validator()
-        assertTrue(validator.accept("hot", 1))
-        val pool = Executors.newFixedThreadPool(16)
-        try {
-            pool.invokeAll((2..256L).map { token -> Callable { validator.accept("hot", token) } })
-                .forEach { it.get(60, TimeUnit.SECONDS) } // rethrows any exhausted conflict
-            assertEquals(256L, validator.current("hot"))
-        } finally {
-            pool.shutdownNow()
+        withPool(16) { factory ->
+            val validator = validator(factory = factory)
+            assertTrue(validator.accept("hot", 1))
+            val pool = Executors.newFixedThreadPool(16)
+            try {
+                pool.invokeAll((2..256L).map { token -> Callable { validator.accept("hot", token) } })
+                    .forEach { it.get(60, TimeUnit.SECONDS) } // rethrows any exhausted conflict
+                assertEquals(256L, validator.current("hot"))
+            } finally {
+                pool.shutdownNow()
+            }
         }
     }
 
@@ -894,22 +928,24 @@ abstract class R2dbcWorkerIdLeaseStoreContract {
 
     @Test
     fun `fenced operation keeps the highest token under concurrent advances of one resource`() {
-        val table = newTable()
-        val executor = executor(table)
-        val (effectsTable, insert) = effects()
-        val pool = Executors.newFixedThreadPool(16)
-        try {
-            val results = pool.invokeAll((1..64L).map { token ->
-                Callable {
-                    executor.executeWithConnection("hot", token) { connection -> insert(connection, "hot-$token") }
-                        .block(Duration.ofSeconds(60))
-                }
-            }).map { it.get(120, TimeUnit.SECONDS) }
-            val applied = results.count { it == FencedOperationResult.APPLIED }.toLong()
-            assertEquals(64L, R2dbcFencingTokenValidator(connectionFactory, dialect, table).current("hot"))
-            assertEquals(applied, count("SELECT COUNT(*) FROM $effectsTable"), "one side effect per applied token")
-        } finally {
-            pool.shutdownNow()
+        withPool(16) { factory ->
+            val table = newTable()
+            val executor = executor(table, factory)
+            val (effectsTable, insert) = effects()
+            val pool = Executors.newFixedThreadPool(16)
+            try {
+                val results = pool.invokeAll((1..64L).map { token ->
+                    Callable {
+                        executor.executeWithConnection("hot", token) { connection -> insert(connection, "hot-$token") }
+                            .block(Duration.ofSeconds(60))
+                    }
+                }).map { it.get(120, TimeUnit.SECONDS) }
+                val applied = results.count { it == FencedOperationResult.APPLIED }.toLong()
+                assertEquals(64L, R2dbcFencingTokenValidator(connectionFactory, dialect, table).current("hot"))
+                assertEquals(applied, count("SELECT COUNT(*) FROM $effectsTable"), "one side effect per applied token")
+            } finally {
+                pool.shutdownNow()
+            }
         }
     }
 

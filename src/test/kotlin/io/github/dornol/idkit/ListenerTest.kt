@@ -78,19 +78,18 @@ class ListenerTest {
         repeat(8) { gen.nextId() }
         assertEquals(0, listener.sequenceOverflows.get())
 
-        // The 9th call enters waitForNextSlice → overflow fires once.
-        val writer = Thread {
-            Thread.sleep(50)
-            clock.advance(1L)
-        }
-        writer.start()
-        gen.nextId() // this call triggers the overflow path and spins waiting for advance
-        writer.join()
+        // The 9th call overflows; under the default tolerance it borrows the next slice at once,
+        // so the frozen clock never has to move (no helper thread, no timing dependency).
+        gen.nextId()
         assertEquals(1, listener.sequenceOverflows.get(), "one overflow per exhaustion cycle")
 
-        // One more id in the new slice must NOT refire overflow.
-        gen.nextId()
+        // The rest of the borrowed slice (sequence 1..7) must NOT refire overflow.
+        repeat(7) { gen.nextId() }
         assertEquals(1, listener.sequenceOverflows.get(), "count must stay at 1")
+
+        // Exhausting the borrowed slice is a new cycle and fires again.
+        gen.nextId()
+        assertEquals(2, listener.sequenceOverflows.get(), "a second exhaustion is a second cycle")
     }
 
     // --- UUID v7 --------------------------------------------------------------------------------

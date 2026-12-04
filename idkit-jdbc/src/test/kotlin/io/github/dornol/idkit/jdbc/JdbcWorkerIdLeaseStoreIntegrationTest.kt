@@ -269,6 +269,27 @@ abstract class JdbcWorkerIdLeaseStoreContract {
     }
 
     @Test
+    fun `a heartbeat interval not shorter than the TTL fails and releases the claimed row`() {
+        val slowStore = JdbcWorkerIdLeaseStore(
+            dataSource = dataSource,
+            scheduler = scheduler,
+            dialect = dialect,
+            tableName = "idkit_test_slow_heartbeat_lease",
+            heartbeatIntervalMillis = 1_000,
+        )
+        slowStore.initialize(1, 21)
+        for (ttl in listOf(1_000L, 500L)) {
+            val failure = assertThrows<IllegalArgumentException> { slowStore.tryAcquire(0, 21, "slow", ttl) }
+            assertEquals("heartbeat interval (1000 ms) must be shorter than the lease TTL ($ttl ms)", failure.message)
+            assertFalse(slowStore.inspect(0, 21)!!.isHeld, "the row claimed before the check is released (ttl=$ttl)")
+        }
+        // The row was released, not just left to expire: a valid TTL claims it at once.
+        val lease = checkNotNull(slowStore.tryAcquire(0, 21, "fast-enough", 1_001))
+        assertTrue(lease.isValid)
+        lease.close()
+    }
+
+    @Test
     fun `lease becomes invalid locally when its deadline passes before heartbeat runs`() {
         val now = AtomicLong(System.currentTimeMillis())
         val clockedStore = JdbcWorkerIdLeaseStore(
