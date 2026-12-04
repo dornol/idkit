@@ -8,7 +8,6 @@ import io.r2dbc.spi.Connection
 import io.r2dbc.spi.ConnectionFactory
 import io.r2dbc.spi.R2dbcException
 import io.r2dbc.spi.Row
-import io.r2dbc.spi.Statement
 import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -17,7 +16,6 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import org.slf4j.LoggerFactory
-import reactor.core.publisher.Flux
 import reactor.core.publisher.Mono
 
 /**
@@ -76,7 +74,7 @@ class R2dbcWorkerIdLeaseStore @JvmOverloads constructor(
     init {
         requireSimpleSqlIdentifier(tableName)
         require(clockSkewAllowanceMillis >= 0) { "clockSkewAllowanceMillis must be >= 0" }
-        require(!operationTimeout.isNegative && !operationTimeout.isZero) { "operationTimeout must be positive" }
+        operationTimeout.requirePositive("operationTimeout")
         require(heartbeatIntervalMillis == null || heartbeatIntervalMillis > 0) {
             "heartbeatIntervalMillis must be > 0 when specified"
         }
@@ -91,9 +89,10 @@ class R2dbcWorkerIdLeaseStore @JvmOverloads constructor(
         require(workerCount > 0) { "workerCount must be > 0" }
         require(datacenterId >= 0) { "datacenterId must be >= 0" }
         val actual = withConnection { connection ->
-            connection.queryRows("SELECT fencing_token FROM $tableName WHERE 1 = 0") { 0L }
+            connection.queryRows(dialect, "SELECT fencing_token FROM $tableName WHERE 1 = 0") { 0L }
                 .then(
                     connection.queryFirst(
+                        dialect,
                         "SELECT COUNT(*) FROM $tableName WHERE datacenter_id = ? AND worker_id >= 0 AND worker_id < ?",
                         datacenterId,
                         workerCount,
@@ -164,6 +163,7 @@ class R2dbcWorkerIdLeaseStore @JvmOverloads constructor(
         val observedAt = effectiveClock.millis()
         val row = withConnection { connection ->
             connection.queryFirst(
+                dialect,
                 "SELECT owner_token, lease_until, fencing_token FROM $tableName WHERE datacenter_id = ? AND worker_id = ?",
                 datacenterId,
                 workerId,
@@ -195,7 +195,8 @@ class R2dbcWorkerIdLeaseStore @JvmOverloads constructor(
         val newFencingToken: Long? = try {
             inTransaction { connection ->
                 connection.queryFirst(
-                    "SELECT owner_token, lease_until, fencing_token FROM $tableName " +
+                    dialect,
+                    "SELECT owner_token, lease_until, fencing_token FROM ${dialect.fromTableSql(tableName)} " +
                         "WHERE datacenter_id = ? AND worker_id = ? ${dialect.lockSuffix}",
                     datacenterId,
                     workerId,
@@ -205,6 +206,7 @@ class R2dbcWorkerIdLeaseStore @JvmOverloads constructor(
                     .flatMap { row ->
                         val next = Math.addExact(row.fencingToken, 1L)
                         connection.update(
+                            dialect,
                             "UPDATE $tableName SET owner_token = ?, lease_until = ?, fencing_token = ? " +
                                 "WHERE datacenter_id = ? AND worker_id = ?",
                             token, until, next, datacenterId, workerId,
@@ -314,6 +316,7 @@ class R2dbcWorkerIdLeaseStore @JvmOverloads constructor(
     private fun release(workerId: Int, datacenterId: Int, token: String) {
         withConnection { connection ->
             connection.update(
+                dialect,
                 "UPDATE $tableName SET owner_token = NULL, lease_until = NULL " +
                     "WHERE datacenter_id = ? AND worker_id = ? AND owner_token = ?",
                 datacenterId, workerId, token,
@@ -354,6 +357,7 @@ class R2dbcWorkerIdLeaseStore @JvmOverloads constructor(
                 val until = Math.addExact(effectiveClock.millis(), ttlMillis)
                 val stillOwned = withConnection { connection ->
                     connection.update(
+                        dialect,
                         "UPDATE $tableName SET lease_until = ? WHERE datacenter_id = ? AND worker_id = ? AND owner_token = ?",
                         until, datacenterId, workerId, token,
                     ).flatMap { updated ->
@@ -381,6 +385,7 @@ class R2dbcWorkerIdLeaseStore @JvmOverloads constructor(
 
         private fun ownsRow(connection: Connection): Mono<Boolean> =
             connection.queryFirst(
+                dialect,
                 "SELECT owner_token FROM $tableName WHERE datacenter_id = ? AND worker_id = ?",
                 datacenterId,
                 workerId,
@@ -421,52 +426,15 @@ class R2dbcWorkerIdLeaseStore @JvmOverloads constructor(
 
     private fun leaseRow(row: Row) = LeaseRow(
         ownerToken = row.get(0, String::class.java),
-        leaseUntil = (row.get(1) as Number?)?.toLong(),
-        fencingToken = (row.get(2) as Number?)?.toLong() ?: 0L,
+        leaseUntil = row.long(1),
+        fencingToken = row.long(2) ?: 0L,
     )
 
     /** Opens a connection, runs [block], closes the connection, and waits for the result. */
     private fun <T : Any> withConnection(block: (Connection) -> Mono<T>): T? =
-        Mono.usingWhen(
-            Mono.from<Connection>(connectionFactory.create()),
-            { connection -> block(connection) },
-            { connection -> connection.close() },
-        ).block(operationTimeout)
+        connectionFactory.withConnection(block).blockWithin(operationTimeout)
 
-    /**
-     * Runs [block] in a transaction: commits when it completes (with or without a value) and
-     * rolls back when it fails.
-     */
-    private fun <T : Any> inTransaction(block: (Connection) -> Mono<T>): T? = withConnection { connection ->
-        Mono.from(connection.beginTransaction())
-            .then(Mono.defer { block(connection) })
-            .flatMap { value -> Mono.from(connection.commitTransaction()).thenReturn(value) }
-            .switchIfEmpty(Mono.defer { Mono.from(connection.commitTransaction()).then(Mono.empty()) })
-            .onErrorResume { failure ->
-                Mono.from(connection.rollbackTransaction())
-                    .onErrorResume { rollbackFailure -> failure.addSuppressed(rollbackFailure); Mono.empty() }
-                    .then(Mono.error(failure))
-            }
-    }
-
-    private fun Connection.statement(sql: String, params: Array<out Any>): Statement =
-        createStatement(dialect.render(sql)).also { statement ->
-            params.forEachIndexed { index, value -> statement.bind(index, value) }
-        }
-
-    private fun Statement.rowsUpdated(): Mono<Long> =
-        Flux.from(execute()).flatMap { result -> Mono.from(result.rowsUpdated) }.reduce(0L) { sum, count -> sum + count }
-
-    private fun Connection.execute(sql: String): Mono<Long> = createStatement(sql).rowsUpdated()
-
-    private fun Connection.update(sql: String, vararg params: Any): Mono<Long> = statement(sql, params).rowsUpdated()
-
-    private fun <T : Any> Connection.queryRows(sql: String, vararg params: Any, mapper: (Row) -> T): Mono<List<T>> =
-        Flux.from(statement(sql, params).execute())
-            .flatMap { result -> Flux.from(result.map { row, _ -> mapper(row) }) }
-            .collectList()
-
-    /** The first row mapped by [mapper], or empty. Consumes the whole result first. */
-    private fun <T : Any> Connection.queryFirst(sql: String, vararg params: Any, mapper: (Row) -> T): Mono<T> =
-        queryRows(sql, *params, mapper = mapper).flatMap { rows -> Mono.justOrEmpty(rows.firstOrNull()) }
+    /** Like [withConnection], inside a transaction. */
+    private fun <T : Any> inTransaction(block: (Connection) -> Mono<T>): T? =
+        connectionFactory.inTransaction(block).blockWithin(operationTimeout)
 }

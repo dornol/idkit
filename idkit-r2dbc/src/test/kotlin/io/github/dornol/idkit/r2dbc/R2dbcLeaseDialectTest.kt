@@ -29,10 +29,34 @@ class R2dbcLeaseDialectTest {
     }
 
     @Test
+    fun `SQL Server renders zero-based named markers`() {
+        assertEquals("UPDATE t SET a = @P0 WHERE b = @P1", R2dbcLeaseDialect.MSSQL.render("UPDATE t SET a = ? WHERE b = ?"))
+    }
+
+    @Test
+    fun `SQL Server locks through table hints and the others through FOR UPDATE`() {
+        assertEquals("t WITH (UPDLOCK, ROWLOCK, HOLDLOCK)", R2dbcLeaseDialect.MSSQL.fromTableSql("t"))
+        assertEquals("", R2dbcLeaseDialect.MSSQL.lockSuffix)
+        for (dialect in R2dbcLeaseDialect.entries - R2dbcLeaseDialect.MSSQL) {
+            assertEquals("t", dialect.fromTableSql("t"), dialect.name)
+            assertEquals("FOR UPDATE", dialect.lockSuffix, dialect.name)
+        }
+    }
+
+    @Test
+    fun `only MySQL and MariaDB lack an atomic fencing upsert`() {
+        for (dialect in R2dbcLeaseDialect.entries) {
+            assertEquals(dialect.isMySqlFamily, dialect.advanceFencingTokenSql("f") == null, dialect.name)
+            assertTrue("resource_key" in dialect.createFencingTableSql("f"), dialect.name)
+        }
+    }
+
+    @Test
     fun `MySQL and MariaDB keep question marks`() {
         val sql = "UPDATE t SET a = ? WHERE b = ?"
         assertEquals(sql, R2dbcLeaseDialect.MYSQL.render(sql))
         assertEquals(sql, R2dbcLeaseDialect.MARIADB.render(sql))
+        assertEquals(sql, R2dbcLeaseDialect.ORACLE.render(sql))
     }
 
     @Test
@@ -40,15 +64,15 @@ class R2dbcLeaseDialectTest {
         for (dialect in R2dbcLeaseDialect.entries) {
             val store = R2dbcWorkerIdLeaseStore(unusedFactory, scheduler, dialect, tableName = "lease_table")
             val statements = store.migrationSql(workerCount = 2, datacenterId = 7)
-            assertTrue(statements[0].startsWith("CREATE TABLE IF NOT EXISTS lease_table"), statements[0])
+            assertTrue("CREATE TABLE" in statements[0] && "lease_table" in statements[0], statements[0])
             assertTrue(statements[0].contains("fencing_token"), statements[0])
-            val inserts = statements.filter { it.startsWith("INSERT") }
-            assertEquals(2, inserts.size, dialect.name)
-            assertTrue(inserts[0].contains("VALUES (7, 0)"), inserts[0])
-            assertTrue(inserts[1].contains("VALUES (7, 1)"), inserts[1])
-            // Only PostgreSQL can repeat ADD COLUMN safely; MySQL and MariaDB would fail on a new table.
-            val alters = statements.count { it.startsWith("ALTER") }
-            assertEquals(if (dialect == R2dbcLeaseDialect.POSTGRESQL) 1 else 0, alters, dialect.name)
+            // The fencing-column upgrade is included only where it can be re-run safely.
+            val upgrade = if (dialect.addFencingTokenIsIdempotent) 1 else 0
+            assertEquals(1 + upgrade + 2, statements.size, dialect.name)
+            assertEquals(dialect != R2dbcLeaseDialect.MYSQL && dialect != R2dbcLeaseDialect.MARIADB, upgrade == 1, dialect.name)
+            val inserts = statements.takeLast(2)
+            assertTrue(inserts[0].contains("7") && inserts[0].contains("0"), inserts[0])
+            assertTrue(inserts[1].contains("7") && inserts[1].contains("1"), inserts[1])
             assertTrue(statements.none { '?' in it || '$' in it }, statements.toString())
         }
     }

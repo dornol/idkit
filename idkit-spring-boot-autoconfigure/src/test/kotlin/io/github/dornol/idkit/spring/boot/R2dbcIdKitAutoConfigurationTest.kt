@@ -15,6 +15,8 @@ import io.r2dbc.spi.ConnectionFactories
 import io.r2dbc.spi.ConnectionFactory
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 import org.springframework.boot.autoconfigure.AutoConfigurations
 import org.springframework.boot.health.contributor.HealthIndicator
 import org.springframework.boot.test.context.runner.ApplicationContextRunner
@@ -189,6 +191,25 @@ class R2dbcIdKitAutoConfigurationTest {
         }
         runner().withPropertyValues("idkit.r2dbc.table-name=bad name").run { context ->
             assertThat(context).hasFailed()
+        }
+    }
+
+    /**
+     * The in-memory database speaks the PostgreSQL dialect only, so another dialect fails startup
+     * with its own SQL in the error, which shows the property reached the store.
+     */
+    @ParameterizedTest
+    @CsvSource(
+        "MYSQL, ENGINE=InnoDB",
+        "MARIADB, ENGINE=InnoDB",
+        "MSSQL, OBJECT_ID",
+        "ORACLE, EXECUTE IMMEDIATE",
+    )
+    fun `idkit r2dbc dialect selects the store's SQL`(dialect: String, dialectSql: String) {
+        runner().withPropertyValues("idkit.r2dbc.dialect=$dialect").run { context ->
+            assertThat(context).hasFailed()
+            val messages = generateSequence(context.startupFailure) { it.cause }.mapNotNull { it.message }.joinToString(" | ")
+            assertThat(messages).contains(dialectSql)
         }
     }
 

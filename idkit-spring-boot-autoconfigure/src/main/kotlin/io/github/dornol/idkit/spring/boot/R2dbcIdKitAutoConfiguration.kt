@@ -180,5 +180,7 @@ class R2dbcIdKitAutoConfiguration {
         IdKitProperties.R2dbcDialect.POSTGRESQL -> R2dbcLeaseDialect.POSTGRESQL
         IdKitProperties.R2dbcDialect.MYSQL -> R2dbcLeaseDialect.MYSQL
         IdKitProperties.R2dbcDialect.MARIADB -> R2dbcLeaseDialect.MARIADB
+        IdKitProperties.R2dbcDialect.MSSQL -> R2dbcLeaseDialect.MSSQL
+        IdKitProperties.R2dbcDialect.ORACLE -> R2dbcLeaseDialect.ORACLE
     }
 }
