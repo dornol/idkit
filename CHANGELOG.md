@@ -98,7 +98,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (PostgreSQL, MySQL, MariaDB, SQL Server, Oracle) with the same table, fencing tokens, heartbeat, and recovery
   behavior as `idkit-jdbc`. Spring Boot: `idkit.backend=r2dbc`, `idkit.r2dbc.*`, and the new
   `idkit-spring-boot-starter-r2dbc`. The store blocks on idkit's own threads; ID generation never
-  touches the database.
+  touches the database. The auto-configuration logs a warning at startup when the
+  `ConnectionFactory` it uses is not pooled (add `io.r2dbc:r2dbc-pool`; `spring-boot-starter-data-r2dbc`
+  already includes it).
 - `R2dbcFencedOperationExecutor` and `R2dbcFencingTokenValidator`: non-blocking fencing over R2DBC
   (`executeWithConnection` returns `Mono<FencedOperationResult>`; `acceptAsync` / `currentAsync`),
   also implementing the blocking contracts, on the tables `idkit-jdbc` uses.

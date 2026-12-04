@@ -142,8 +142,10 @@ class NativeSmokeRunner implements ApplicationRunner {
         expectBadRequest(client, "/members/" + TypeIdParser.encode("order", uuid));
     }
 
-    /** Fenced write on the R2DBC connection, with the lease's own fencing token. */
+    /** Fenced write through Boot's pooled R2DBC ConnectionFactory, with the lease's own fencing token. */
     private void checkR2dbcFencing() {
+        String factoryType = connectionFactory.getObject().getClass().getName();
+        check(factoryType.equals("io.r2dbc.pool.ConnectionPool"), "R2DBC ConnectionFactory is not pooled: " + factoryType);
         var executor = new R2dbcFencedOperationExecutor(connectionFactory.getObject(), R2dbcLeaseDialect.POSTGRESQL,
             "idkit_sample_fencing", Duration.ofSeconds(5));
         executor.initialize();

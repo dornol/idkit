@@ -741,7 +741,8 @@ Reactive applications without a JDBC driver can lease worker identities through 
 ```kotlin
 dependencies {
     implementation("io.github.dornol:idkit-r2dbc:<version>")
-    runtimeOnly("org.postgresql:r2dbc-postgresql") // or io.asyncer:r2dbc-mysql, org.mariadb:r2dbc-mariadb
+    runtimeOnly("org.postgresql:r2dbc-postgresql") // or io.asyncer:r2dbc-mysql, org.mariadb:r2dbc-mariadb, ...
+    runtimeOnly("io.r2dbc:r2dbc-pool") // see below; already included by spring-boot-starter-data-r2dbc
 }
 ```
 
@@ -751,6 +752,26 @@ val lease = store.acquireAny(workerCount = 32, owner = "orders-1")
 val generator = LeasedIdGenerator(SnowflakeIdGenerator(lease.workerId, lease.datacenterId), lease)
 ```
 
+- Run the store on a pooled `ConnectionFactory`. A driver's factory opens and authenticates a new
+  connection on every `create()`, so without a pool every heartbeat and every fenced operation pays
+  for a connection, which SQL Server and Oracle in particular throttle under load. With
+  `spring-boot-starter-data-r2dbc`, Boot's auto-configured `ConnectionFactory` is already pooled
+  (`spring.r2dbc.pool.*`); `spring-boot-starter-r2dbc` alone needs `runtimeOnly("io.r2dbc:r2dbc-pool")`.
+  Boot only pools the factory it creates: a `ConnectionFactory` you define yourself, such as a
+  dedicated one named by `idkit.r2dbc.connection-factory-bean-name`, is not pooled unless you wrap
+  it. idkit logs a warning at startup when the factory it uses is not pooled. When wrapping, keep
+  `maxAcquireTime` below `operationTimeout`, so a pool exhausted by the application fails with a
+  clear pool error:
+
+  ```kotlin
+  val pool = ConnectionPool(
+      ConnectionPoolConfiguration.builder(ConnectionFactories.get("r2dbc:postgresql://..."))
+          .maxSize(10)
+          .maxAcquireTime(Duration.ofSeconds(3))
+          .build(),
+  )
+  val store = R2dbcWorkerIdLeaseStore(pool, scheduler, R2dbcLeaseDialect.POSTGRESQL)
+  ```
 - Dialects: `POSTGRESQL`, `MYSQL`, `MARIADB`, `MSSQL`, `ORACLE`. `inspect`, `validateSchema`,
   `migrationSql`, `R2dbcLeaseFailureListener`, and `MicrometerR2dbcLeaseMetrics` mirror their JDBC
   counterparts.

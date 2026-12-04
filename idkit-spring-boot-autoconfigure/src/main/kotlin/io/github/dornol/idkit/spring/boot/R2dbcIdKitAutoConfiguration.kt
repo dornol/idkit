@@ -70,16 +70,18 @@ class R2dbcIdKitAutoConfiguration {
         // Validate first, so a bad setting is reported by its property name rather than by the
         // store's constructor argument.
         IdKitAutoConfigurationSupport.validateR2dbc(properties)
-        return createStore(applicationContext, idKitScheduler, properties, metrics)
+        val connectionFactory = applicationContext.idKitConnectionFactory(properties)
+        warnIfUnpooled(connectionFactory)
+        return createStore(connectionFactory, idKitScheduler, properties, metrics)
     }
 
     private fun createStore(
-        applicationContext: ApplicationContext,
+        connectionFactory: ConnectionFactory,
         idKitScheduler: ScheduledExecutorService,
         properties: IdKitProperties,
         metrics: R2dbcLeaseMetrics,
     ) = R2dbcWorkerIdLeaseStore(
-        connectionFactory = applicationContext.idKitConnectionFactory(properties),
+        connectionFactory = connectionFactory,
         scheduler = idKitScheduler,
         dialect = properties.r2dbc.dialect.toDialect(),
         tableName = properties.r2dbc.tableName.forNamespace(properties.leaseNamespace),
@@ -169,6 +171,21 @@ class R2dbcIdKitAutoConfiguration {
                 log.warn("idkit R2DBC lease acquisition attempt {} failed; retrying={}", attempt, retrying, failure)
             },
         )
+
+    /**
+     * Without a pool every heartbeat opens and authenticates a new connection, which some
+     * databases (SQL Server, Oracle) throttle under load. Boot pools automatically once
+     * `io.r2dbc:r2dbc-pool` is on the classpath; a wrong guess here only costs a log line.
+     */
+    private fun warnIfUnpooled(connectionFactory: ConnectionFactory) {
+        if (R2dbcPoolDetection.isPooled(connectionFactory)) return
+        log.warn(
+            "idkit R2DBC lease store uses a ConnectionFactory without a connection pool ({}); every " +
+                "heartbeat opens a new connection. Add io.r2dbc:r2dbc-pool so Spring Boot pools it, " +
+                "or wrap the factory in an io.r2dbc.pool.ConnectionPool.",
+            connectionFactory.javaClass.name,
+        )
+    }
 
     private fun String.forNamespace(namespace: String?): String = namespace?.let { "${this}_$it" } ?: this
 

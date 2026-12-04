@@ -28,6 +28,7 @@ dependencies {
     testImplementation(libs.r2dbcMariadb)
     testImplementation(libs.r2dbcMssql)
     testImplementation(libs.oracleR2dbc)
+    testImplementation(libs.r2dbcPool)
 }
 
 kotlin {

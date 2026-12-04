@@ -77,6 +77,12 @@ class R2dbcConsumerSmokeTest {
     }
 
     @Test
+    void bootPoolsTheConnectionFactory() {
+        // r2dbc-pool is runtime-only, so compare by name; Boot wraps the driver in a ConnectionPool.
+        assertEquals("io.r2dbc.pool.ConnectionPool", connectionFactory.getClass().getName());
+    }
+
+    @Test
     void leasesThroughR2dbcAndGenerates() {
         assertTrue(idGenerator.nextId() > 0);
         assertEquals("spring-consumer-sample", store.inspect(lease.getWorkerId(), lease.getDatacenterId()).getOwner());

@@ -6,6 +6,9 @@ import io.github.dornol.idkit.worker.LeaseClock
 import io.github.dornol.idkit.worker.StaleFencingTokenException
 import io.github.dornol.idkit.worker.LeasedIdGenerator
 import io.github.dornol.idkit.worker.WorkerIdLease
+import io.r2dbc.pool.ConnectionPool
+import io.r2dbc.pool.ConnectionPoolConfiguration
+import io.r2dbc.spi.Closeable
 import io.r2dbc.spi.Connection
 import io.r2dbc.spi.ConnectionFactories
 import io.r2dbc.spi.ConnectionFactory
@@ -44,7 +47,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
-class PostgresR2dbcWorkerIdLeaseStoreIntegrationTest : R2dbcWorkerIdLeaseStoreContract() {
+open class PostgresR2dbcWorkerIdLeaseStoreIntegrationTest : R2dbcWorkerIdLeaseStoreContract() {
     override val dialect = R2dbcLeaseDialect.POSTGRESQL
 
     override fun startDatabase(): ConnectionFactoryOptions {
@@ -152,6 +155,51 @@ class OracleR2dbcWorkerIdLeaseStoreIntegrationTest : R2dbcWorkerIdLeaseStoreCont
     }
 }
 
+/**
+ * The same contract through an r2dbc-pool `ConnectionPool`, as applications run it: pooled
+ * connections are reused across heartbeats and transactions, so state a store leaves on a
+ * connection (an open transaction, auto-commit off) would leak into the next use.
+ */
+class PooledPostgresR2dbcWorkerIdLeaseStoreIntegrationTest : PostgresR2dbcWorkerIdLeaseStoreIntegrationTest() {
+    private val driverConnections = AtomicInteger()
+
+    override fun connect(options: ConnectionFactoryOptions): ConnectionFactory {
+        val driver = ConnectionFactories.get(options)
+        val counting = object : ConnectionFactory {
+            override fun create(): Publisher<out Connection> =
+                Mono.defer { driverConnections.incrementAndGet(); Mono.from(driver.create()) }
+            override fun getMetadata(): ConnectionFactoryMetadata = driver.metadata
+        }
+        return ConnectionPool(
+            ConnectionPoolConfiguration.builder(counting)
+                .initialSize(0)
+                .maxSize(20)
+                .maxAcquireTime(Duration.ofSeconds(30))
+                .build(),
+        )
+    }
+
+    @Test
+    fun `sequential operations reuse one pooled connection and return it`() {
+        val metrics = (connectionFactory as ConnectionPool).metrics.orElseThrow()
+        val scheduler = Executors.newSingleThreadScheduledExecutor()
+        try {
+            val store = R2dbcWorkerIdLeaseStore(connectionFactory, scheduler, dialect, tableName = "idkit_r2dbc_pool_reuse")
+            store.initialize(workerCount = 2)
+            val before = driverConnections.get()
+            repeat(20) {
+                val lease = checkNotNull(store.tryAcquire(0, 0, "pool-$it", 60_000))
+                lease.close()
+                store.inspect(0, 0)
+            }
+            assertTrue(driverConnections.get() - before <= 1, "opened ${driverConnections.get() - before} connections")
+            assertEquals(0, metrics.acquiredSize(), "every connection must be returned to the pool")
+        } finally {
+            scheduler.shutdownNow()
+        }
+    }
+}
+
 /** The lease and fencing behavior every supported database must provide; one subclass per dialect. */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 abstract class R2dbcWorkerIdLeaseStoreContract {
@@ -159,6 +207,9 @@ abstract class R2dbcWorkerIdLeaseStoreContract {
 
     /** Starts the database and returns how to connect to it. */
     protected abstract fun startDatabase(): ConnectionFactoryOptions
+
+    /** Builds the factory the tests use; subclasses may put a pool in front of the driver. */
+    protected open fun connect(options: ConnectionFactoryOptions): ConnectionFactory = ConnectionFactories.get(options)
 
     /** A lease table as idkit versions without fencing tokens created it. */
     protected open fun legacyLeaseTableSql(table: String) =
@@ -183,13 +234,15 @@ abstract class R2dbcWorkerIdLeaseStoreContract {
             error("Docker is required for R2DBC integration tests")
         }
         assumeTrue(available, "Docker is unavailable; skipping R2DBC integration tests")
-        connectionFactory = ConnectionFactories.get(startDatabase())
+        connectionFactory = connect(startDatabase())
         scheduler = Executors.newScheduledThreadPool(4)
     }
 
     @AfterAll
     fun stopContainer() {
         if (::scheduler.isInitialized) scheduler.shutdownNow()
+        (if (::connectionFactory.isInitialized) connectionFactory as? Closeable else null)
+            ?.let { Mono.from(it.close()).block(Duration.ofSeconds(10)) }
         containers.asReversed().forEach { it.stop() }
     }
 

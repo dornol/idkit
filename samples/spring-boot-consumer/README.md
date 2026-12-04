@@ -23,8 +23,9 @@ exclusion with `DataSourceAutoConfiguration`: it runs as an R2DBC-only applicati
 The same sample is built as a GraalVM native image in CI (`native-smoke` job in
 `.github/workflows/test.yml`). `NativeSmokeRunner` exercises the leased generator, a JPA entity
 with `@IdKitGenerated` (R2DBC mode: the generator directly), `@JsonStringId` serialization, the
-lease/generator metrics, and the controller's id binding over HTTP; in R2DBC mode it also runs a
-fenced R2DBC write. It then prints `IDKIT_SMOKE_OK` and exits. Spring AOT fixes auto-configuration
+lease/generator metrics, and the controller's id binding over HTTP; in R2DBC mode it also checks
+that Boot pooled the `ConnectionFactory` (`spring-boot-starter-data-r2dbc` brings `r2dbc-pool`) and runs a fenced R2DBC
+write. It then prints `IDKIT_SMOKE_OK` and exits. Spring AOT fixes auto-configuration
 conditions at build time, so one image is built per backend and always contains the runner:
 
 ```bash

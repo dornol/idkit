@@ -25,7 +25,8 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-webmvc")
     implementation("org.springframework.boot:spring-boot-starter-validation")
     implementation("org.springframework.boot:spring-boot-starter-restclient")
-    implementation("org.springframework.boot:spring-boot-starter-r2dbc")
+    // The usual R2DBC setup; it brings r2dbc-pool, so Boot pools its ConnectionFactory.
+    implementation("org.springframework.boot:spring-boot-starter-data-r2dbc")
     // The idkit BOM aligns every idkit module; the composite build substitutes the local projects.
     implementation(platform("io.github.dornol:idkit-bom:3.2.2"))
     implementation("io.github.dornol:idkit-spring-boot-starter-jdbc")
