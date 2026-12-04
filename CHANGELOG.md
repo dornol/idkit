@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.0.0] - 2026-12-04
+
 ### Changed
 
 - **Breaking:** every module now requires **Java 17** or newer (Java 17 bytecode); the core,
@@ -448,6 +450,7 @@ try {
 - Initial `SnowflakeIdGenerator` with Twitter Snowflake bit layout (41/5/5/12).
 - Vanniktech Maven Publish plugin for Central Publishing Portal.
 
+[4.0.0]: https://github.com/dornol/idkit/releases/tag/4.0.0
 [3.2.2]: https://github.com/dornol/idkit/releases/tag/3.2.2
 [3.2.1]: https://github.com/dornol/idkit/releases/tag/3.2.1
 [3.2.0]: https://github.com/dornol/idkit/releases/tag/3.2.0

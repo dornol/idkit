@@ -28,7 +28,7 @@ dependencies {
     // The usual R2DBC setup; it brings r2dbc-pool, so Boot pools its ConnectionFactory.
     implementation("org.springframework.boot:spring-boot-starter-data-r2dbc")
     // The idkit BOM aligns every idkit module; the composite build substitutes the local projects.
-    implementation(platform("io.github.dornol:idkit-bom:3.2.2"))
+    implementation(platform("io.github.dornol:idkit-bom:4.0.0"))
     implementation("io.github.dornol:idkit-spring-boot-starter-jdbc")
     implementation("io.github.dornol:idkit-spring-boot-starter-redis")
     implementation("io.github.dornol:idkit-spring-boot-starter-r2dbc")
