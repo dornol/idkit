@@ -2,7 +2,6 @@ package io.github.dornol.idkit.worker
 
 import io.github.dornol.idkit.IdGenerator
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.Delayed
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ThreadLocalRandom
@@ -109,7 +108,8 @@ class RecoveringLeasedIdGenerator<T>(
     private val lastFailure = AtomicReference<Throwable?>(null)
     private val attempts = AtomicLong()
     private val failures = AtomicLong()
-    private var recovery: ScheduledFuture<*> = NoopScheduledFuture
+    /** The next scheduled recovery tick; `null` once the generator is closed. Guarded by [lifecycleLock]. */
+    private var recovery: ScheduledFuture<*>? = null
     private val lifecycleLock = Any()
     private val consecutiveRecoveryFailures = AtomicLong()
 
@@ -220,13 +220,13 @@ class RecoveringLeasedIdGenerator<T>(
     override fun close() {
         synchronized(lifecycleLock) {
             if (!closed.compareAndSet(false, true)) return
-            recovery.cancel(false)
+            recovery?.cancel(false)
             state.get().generator.lease.close()
         }
     }
 
-    private fun scheduleRecovery(baseDelayMillis: Long): ScheduledFuture<*> = synchronized(lifecycleLock) {
-        if (closed.get()) return@synchronized NoopScheduledFuture
+    private fun scheduleRecovery(baseDelayMillis: Long): ScheduledFuture<*>? = synchronized(lifecycleLock) {
+        if (closed.get()) return@synchronized null
         recoveryScheduler.schedule(
             {
                 // The chain re-arms itself from `finally`: an unexpected throwable escaping one
@@ -262,16 +262,6 @@ class RecoveringLeasedIdGenerator<T>(
         if (recoveryRetryJitterMillis == 0L) return delayMillis
         val jitter = ThreadLocalRandom.current().nextLong(recoveryRetryJitterMillis + 1)
         return (delayMillis + jitter).coerceAtMost(Long.MAX_VALUE)
-    }
-
-    private object NoopScheduledFuture : ScheduledFuture<Any?> {
-        override fun getDelay(unit: TimeUnit): Long = 0
-        override fun compareTo(other: Delayed): Int = 0
-        override fun cancel(mayInterruptIfRunning: Boolean): Boolean = false
-        override fun isCancelled(): Boolean = false
-        override fun isDone(): Boolean = true
-        override fun get(): Any? = null
-        override fun get(timeout: Long, unit: TimeUnit): Any? = null
     }
 
     private fun identityOf(lease: WorkerIdLease): Pair<Int, Int> = lease.workerId to lease.datacenterId

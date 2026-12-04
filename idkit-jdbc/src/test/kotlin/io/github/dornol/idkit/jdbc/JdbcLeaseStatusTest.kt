@@ -6,17 +6,29 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class JdbcLeaseStatusTest {
-    @Test
-    fun `status exposes held and remaining ttl`() {
-        val status = JdbcLeaseStatus(2, 3, "node", "fingerprint", 4L, 1_500, observedAtMillis = 1_000)
+    private fun status(owner: String?, leaseUntil: Long?, observedAt: Long = 1_000) =
+        JdbcLeaseStatus(2, 3, owner, owner?.let { "fingerprint" }, 4L, leaseUntil, observedAtMillis = observedAt)
 
-        assertTrue(status.isHeld)
-        assertEquals(500, status.remainingTtlMillis)
+    @Test
+    fun `a live lease is held and reports its remaining ttl`() {
+        val held = status("node", leaseUntil = 1_500)
+        assertTrue(held.isHeld)
+        assertEquals(500, held.remainingTtlMillis)
     }
 
     @Test
-    fun `expired and empty statuses are not held`() {
-        assertFalse(JdbcLeaseStatus(0, 0, "node", "fingerprint", 4L, 999, observedAtMillis = 1_000).isHeld)
-        assertFalse(JdbcLeaseStatus(0, 0, null, null, 0L, null, observedAtMillis = 1_000).isHeld)
+    fun `a lease is no longer held at or after its deadline`() {
+        assertFalse(status("node", leaseUntil = 1_000).isHeld, "the deadline itself is already expired")
+        assertEquals(0, status("node", leaseUntil = 1_000).remainingTtlMillis)
+        assertFalse(status("node", leaseUntil = 999).isHeld)
+        assertEquals(0, status("node", leaseUntil = 999).remainingTtlMillis, "remaining ttl is never negative")
+    }
+
+    @Test
+    fun `a row without owner or deadline is not held`() {
+        assertFalse(status(owner = null, leaseUntil = null).isHeld)
+        assertEquals(0, status(owner = null, leaseUntil = null).remainingTtlMillis)
+        assertFalse(status(owner = null, leaseUntil = 5_000).isHeld, "a deadline without an owner is a released row")
+        assertFalse(status(owner = "node", leaseUntil = null).isHeld)
     }
 }

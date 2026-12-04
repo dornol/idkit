@@ -66,8 +66,21 @@ class JdbcIdKitAutoConfiguration {
         idKitScheduler: ScheduledExecutorService,
         properties: IdKitProperties,
         metrics: JdbcLeaseMetrics,
-    ): JdbcWorkerIdLeaseStore = JdbcWorkerIdLeaseStore(
-        dataSource = applicationContext.idKitDataSource(properties),
+    ): JdbcWorkerIdLeaseStore {
+        // Validate first, so a bad setting is reported by its property name rather than by the
+        // store's constructor argument.
+        IdKitAutoConfigurationSupport.validateStoreSettings(properties)
+        IdKitAutoConfigurationSupport.validateJdbc(properties)
+        return createStore(applicationContext.idKitDataSource(properties), idKitScheduler, properties, metrics)
+    }
+
+    private fun createStore(
+        dataSource: DataSource,
+        idKitScheduler: ScheduledExecutorService,
+        properties: IdKitProperties,
+        metrics: JdbcLeaseMetrics,
+    ) = JdbcWorkerIdLeaseStore(
+        dataSource = dataSource,
         scheduler = idKitScheduler,
         dialect = properties.jdbc.dialect.toDialect(),
         tableName = properties.jdbc.tableNameForNamespace(properties.leaseNamespace),

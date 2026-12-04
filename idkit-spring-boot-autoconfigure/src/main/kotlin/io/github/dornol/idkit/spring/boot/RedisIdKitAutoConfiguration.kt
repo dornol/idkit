@@ -71,7 +71,19 @@ class RedisIdKitAutoConfiguration {
         idKitScheduler: ScheduledExecutorService,
         properties: IdKitProperties,
         metrics: RedisLeaseMetrics,
-    ): RedisWorkerIdLeaseStore = RedisWorkerIdLeaseStore(
+    ): RedisWorkerIdLeaseStore {
+        // Validate first, so a bad setting is reported by its property name rather than by the
+        // store's constructor argument.
+        IdKitAutoConfigurationSupport.validateStoreSettings(properties)
+        return createStore(connection, idKitScheduler, properties, metrics)
+    }
+
+    private fun createStore(
+        connection: StatefulRedisConnection<String, String>,
+        idKitScheduler: ScheduledExecutorService,
+        properties: IdKitProperties,
+        metrics: RedisLeaseMetrics,
+    ) = RedisWorkerIdLeaseStore(
         commands = connection.sync(),
         scheduler = idKitScheduler,
         keyPrefix = properties.redis.keyPrefixForNamespace(properties.leaseNamespace),

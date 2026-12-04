@@ -38,9 +38,10 @@ tasks.test {
     useJUnitPlatform()
 }
 
-// Keep a per-module XML/HTML coverage report available on every verification run. The report is
-// intentionally informational for now; thresholds can be introduced once the integration suite
-// has a stable baseline across all supported databases.
+// Keep a per-module XML/HTML coverage report available on every verification run, with integration
+// tests included. The floors (line 85%, branch 70%) sit a little below the lowest module so a real
+// drop fails `check` while unrelated changes do not; raise them as coverage grows. JaCoCo counts a
+// line whose call throws as missed, so error paths read lower than they are tested.
 tasks.named("check") {
     dependsOn("jacocoTestReport")
     dependsOn("jacocoTestCoverageVerification")
@@ -52,7 +53,12 @@ tasks.withType<org.gradle.testing.jacoco.tasks.JacocoCoverageVerification>().con
             limit {
                 counter = "LINE"
                 value = "COVEREDRATIO"
-                minimum = "0.75".toBigDecimal()
+                minimum = "0.85".toBigDecimal()
+            }
+            limit {
+                counter = "BRANCH"
+                value = "COVEREDRATIO"
+                minimum = "0.70".toBigDecimal()
             }
         }
     }
@@ -81,7 +87,12 @@ subprojects {
                 limit {
                     counter = "LINE"
                     value = "COVEREDRATIO"
-                    minimum = "0.75".toBigDecimal()
+                    minimum = "0.85".toBigDecimal()
+                }
+                limit {
+                    counter = "BRANCH"
+                    value = "COVEREDRATIO"
+                    minimum = "0.70".toBigDecimal()
                 }
             }
         }

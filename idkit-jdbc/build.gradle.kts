@@ -24,6 +24,7 @@ dependencies {
     testImplementation(libs.mariadb)
     testImplementation(libs.mssql)
     testImplementation(libs.oracle)
+    testImplementation(libs.hikariCP)
 }
 
 kotlin {

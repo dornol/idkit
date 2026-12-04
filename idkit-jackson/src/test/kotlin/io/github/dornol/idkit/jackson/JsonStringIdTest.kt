@@ -68,6 +68,12 @@ class JsonStringIdTest {
         var plainList: List<Long> = emptyList()
     }
 
+    class NonEmptyArray {
+        @field:JsonStringId
+        @field:com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY)
+        var ids: LongArray = LongArray(0)
+    }
+
     class OnString {
         @field:JsonStringId
         var id: String = "x"
@@ -256,6 +262,12 @@ class JsonStringIdTest {
     fun `an empty primitive array round-trips`() {
         val back = mapper.readValue("""{"primitiveArray":[]}""", Containers::class.java)
         assertArrayEquals(LongArray(0), back.primitiveArray)
+    }
+
+    @Test
+    fun `NON_EMPTY inclusion omits an empty primitive array but keeps a filled one`() {
+        assertJson("{}", mapper.writeValueAsString(NonEmptyArray()))
+        assertJson("""{"ids":["1"]}""", mapper.writeValueAsString(NonEmptyArray().apply { ids = longArrayOf(1L) }))
     }
 
     // --- misuse ----------------------------------------------------------------------------------

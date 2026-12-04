@@ -480,6 +480,68 @@ class RecoveringLeasedIdGeneratorTest {
         }
     }
 
+    @Test
+    fun `close cancels the pending recovery tick so nothing runs afterwards`() {
+        val scheduler = java.util.concurrent.ScheduledThreadPoolExecutor(1).apply { removeOnCancelPolicy = true }
+        val lease = TestLease(1)
+        val acquisitions = AtomicInteger()
+        val generator = RecoveringLeasedIdGenerator(
+            initialLease = lease,
+            initialGenerator = generatorFor(lease),
+            scheduler = scheduler,
+            recoveryRetryDelayMillis = 30,
+            acquire = { acquisitions.incrementAndGet(); TestLease(2) },
+            generatorFactory = ::generatorFor,
+        )
+        try {
+            assertEquals(1, scheduler.queue.size, "construction schedules the first recovery tick")
+            generator.close()
+            generator.close()
+
+            assertTrue(scheduler.queue.isEmpty(), "close must cancel the scheduled tick")
+            assertEquals(1, lease.closeCalls.get(), "the lease is released once")
+            lease.valid = false
+            Thread.sleep(150)
+            assertEquals(0, acquisitions.get(), "no recovery may run after close")
+        } finally {
+            scheduler.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `a tick that is already running does not re-arm recovery after close`() {
+        val scheduler = java.util.concurrent.ScheduledThreadPoolExecutor(1).apply { removeOnCancelPolicy = true }
+        val lease = TestLease(1)
+        val acquiring = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val acquisitions = AtomicInteger()
+        val generator = RecoveringLeasedIdGenerator(
+            initialLease = lease,
+            initialGenerator = generatorFor(lease),
+            scheduler = scheduler,
+            recoveryRetryDelayMillis = 20,
+            acquire = {
+                acquisitions.incrementAndGet()
+                acquiring.countDown()
+                release.await(2, TimeUnit.SECONDS)
+                error("backend down")
+            },
+            generatorFactory = ::generatorFor,
+        )
+        try {
+            lease.valid = false
+            assertTrue(acquiring.await(2, TimeUnit.SECONDS))
+            generator.close()
+            release.countDown()
+            Thread.sleep(150)
+            assertTrue(scheduler.queue.isEmpty(), "the finished tick must not schedule another one")
+            assertEquals(1, acquisitions.get())
+        } finally {
+            release.countDown()
+            scheduler.shutdownNow()
+        }
+    }
+
     private fun generatorFor(lease: WorkerIdLease): IdGenerator<Int> = object : IdGenerator<Int> {
         override fun nextId(): Int = lease.workerId
     }

@@ -305,4 +305,86 @@ class WorkerIdSourceTest {
         assertThrows<IllegalArgumentException> { WorkerIdSource.fromPodOrdinal(0, outsideKubernetes) { "api-1" } }
         assertThrows<IllegalArgumentException> { WorkerIdSource.fromPodOrdinal(32, inKubernetes) { "api-1" } }
     }
+
+    // --- hostname resolution -------------------------------------------------------------------
+
+    @Test
+    fun `a non-empty HOSTNAME wins and the local lookup is not even attempted`() {
+        val resolved = WorkerIdSource.resolveHostname(mapOf("HOSTNAME" to "api-7")) { error("must not be called") }
+        assertEquals("api-7", resolved)
+    }
+
+    @Test
+    fun `an unset or empty HOSTNAME falls back to the local lookup`() {
+        assertEquals("laptop", WorkerIdSource.resolveHostname(emptyMap()) { "laptop" })
+        assertEquals("laptop", WorkerIdSource.resolveHostname(mapOf("HOSTNAME" to "")) { "laptop" })
+    }
+
+    @Test
+    fun `a failing or empty local lookup without HOSTNAME is reported`() {
+        for (lookup in listOf<() -> String?>({ throw java.net.UnknownHostException("no dns") }, { null })) {
+            val ex = assertThrows<IllegalStateException> { WorkerIdSource.resolveHostname(emptyMap(), lookup) }
+            assertEquals("Cannot resolve local hostname", ex.message)
+        }
+    }
+
+    // --- network interfaces --------------------------------------------------------------------
+
+    private class FakeInterface(
+        override val isLoopback: Boolean = false,
+        override val isVirtual: Boolean = false,
+        private val address: ByteArray? = null,
+    ) : WorkerIdSource.NetworkInterfaceView {
+        var addressReads = 0
+        override val hardwareAddress: ByteArray?
+            get() { addressReads++; return address }
+    }
+
+    private val mac = byteArrayOf(0x02, 0x42, 0xAC.toByte(), 0x11, 0x00, 0x02)
+
+    @Test
+    fun `the MAC is hashed in lowercase colon-separated form`() {
+        val id = WorkerIdSource.fromNetworkInterfaces(10, sequenceOf(FakeInterface(address = mac)))
+        assertEquals(WorkerIdSource.hash("02:42:ac:11:00:02", 10), id)
+    }
+
+    @Test
+    fun `loopback, virtual, and address-less interfaces are skipped without reading their address`() {
+        val loopback = FakeInterface(isLoopback = true, address = byteArrayOf(1, 1, 1, 1, 1, 1))
+        val virtual = FakeInterface(isVirtual = true, address = byteArrayOf(2, 2, 2, 2, 2, 2))
+        val noAddress = FakeInterface(address = null)
+        val emptyAddress = FakeInterface(address = ByteArray(0))
+        val real = FakeInterface(address = mac)
+        val later = FakeInterface(address = byteArrayOf(9, 9, 9, 9, 9, 9))
+
+        val id = WorkerIdSource.fromNetworkInterfaces(10, sequenceOf(loopback, virtual, noAddress, emptyAddress, real, later))
+
+        assertEquals(WorkerIdSource.hash("02:42:ac:11:00:02", 10), id, "the first usable interface wins")
+        assertEquals(0, loopback.addressReads)
+        assertEquals(0, virtual.addressReads)
+        assertEquals(0, later.addressReads, "interfaces after the first usable one are not read")
+    }
+
+    @Test
+    fun `no usable interface is reported`() {
+        for (interfaces in listOf(emptySequence(), sequenceOf(FakeInterface(isLoopback = true, address = mac), FakeInterface(address = null)))) {
+            val ex = assertThrows<IllegalStateException> { WorkerIdSource.fromNetworkInterfaces(5, interfaces) }
+            assertEquals("No non-loopback network interface with a hardware address is available", ex.message)
+        }
+    }
+
+    @Test
+    fun `fromNetworkInterfaces validates bits before reading any interface`() {
+        val real = FakeInterface(address = mac)
+        assertThrows<IllegalArgumentException> { WorkerIdSource.fromNetworkInterfaces(0, sequenceOf(real)) }
+        assertThrows<IllegalArgumentException> { WorkerIdSource.fromNetworkInterfaces(32, sequenceOf(real)) }
+        assertEquals(0, real.addressReads)
+    }
+
+    @Test
+    fun `a MAC-derived id with default bits fits a default Snowflake generator`() {
+        val id = WorkerIdSource.fromNetworkInterfaces(WorkerIdSource.DEFAULT_BITS, sequenceOf(FakeInterface(address = mac)))
+        assertTrue(id in 0..31)
+        io.github.dornol.idkit.flake.SnowflakeIdGenerator(workerId = id, datacenterId = 0)
+    }
 }

@@ -70,7 +70,7 @@ class JdbcFencedOperationExecutor(
     /** Returns `true` when the token was advanced, `false`/`null` when it is stale. */
     private fun advanceToken(connection: Connection, resource: String, fencingToken: Long): Boolean? {
         if (dialect === JdbcLeaseDialect.MYSQL || dialect === JdbcLeaseDialect.MARIADB) {
-            return advanceMySql(connection, resource, fencingToken)
+            return advanceMySqlToken(connection, tableName, resource, fencingToken)
         }
         val current = connection.prepareStatement("SELECT fencing_token FROM $tableName WHERE resource_key = ?").use { statement ->
             statement.setString(1, resource)
@@ -81,33 +81,6 @@ class JdbcFencedOperationExecutor(
             statement.setString(1, resource)
             statement.setLong(2, fencingToken)
             statement.executeUpdate() > 0
-        }
-    }
-
-    private fun advanceMySql(connection: Connection, resource: String, fencingToken: Long): Boolean {
-        val inserted = connection.prepareStatement(
-            "INSERT IGNORE INTO $tableName (resource_key, fencing_token) VALUES (?, ?)",
-        ).use { statement ->
-            statement.setString(1, resource)
-            statement.setLong(2, fencingToken)
-            statement.executeUpdate()
-        }
-        if (inserted > 0) return true
-
-        val current = connection.prepareStatement(
-            "SELECT fencing_token FROM $tableName WHERE resource_key = ? FOR UPDATE",
-        ).use { statement ->
-            statement.setString(1, resource)
-            statement.executeQuery().use { result -> if (result.next()) result.getLong(1) else null }
-        }
-        if (current == null || fencingToken <= current) return false
-        return connection.prepareStatement(
-            "UPDATE $tableName SET fencing_token = ? WHERE resource_key = ? AND fencing_token < ?",
-        ).use { statement ->
-            statement.setLong(1, fencingToken)
-            statement.setString(2, resource)
-            statement.setLong(3, fencingToken)
-            statement.executeUpdate() == 1
         }
     }
 

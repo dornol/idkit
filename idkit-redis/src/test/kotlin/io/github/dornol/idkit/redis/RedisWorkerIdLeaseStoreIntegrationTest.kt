@@ -723,4 +723,149 @@ class RedisWorkerIdLeaseStoreIntegrationTest {
             workers.shutdownNow()
         }
     }
+
+    // --- acquisition against a failing backend, heartbeat configuration, inspect ---------------
+
+    @Test
+    fun `acquireAny retries through a transient backend outage`() {
+        val failing = AtomicBoolean(true)
+        val flakyStore = RedisWorkerIdLeaseStore(
+            failingEvalCommands(connection.sync(), failing), scheduler, keyPrefix = "test:acquire-outage",
+        )
+        scheduler.schedule({ failing.set(false) }, 300, TimeUnit.MILLISECONDS)
+
+        val lease = flakyStore.acquireAny(
+            workerCount = 1,
+            datacenterId = 20,
+            owner = "outage-survivor",
+            ttlMillis = 5_000,
+            acquisitionAttempts = 20,
+            acquisitionRetryDelayMillis = 100,
+        )
+
+        assertEquals("outage-survivor", flakyStore.inspect(0, 20).owner)
+        lease.close()
+        connection.sync().del("test:acquire-outage:20:0", "test:acquire-outage:fence:20:0")
+    }
+
+    @Test
+    fun `acquireAny reports the last backend failure once every attempt failed`() {
+        val evals = AtomicInteger()
+        val failingStore = RedisWorkerIdLeaseStore(
+            countingEvalCommands(failingEvalCommands(connection.sync(), AtomicBoolean(true)), evals),
+            scheduler,
+            keyPrefix = "test:acquire-doomed",
+        )
+
+        val ex = assertThrows<IllegalStateException> {
+            failingStore.acquireAny(workerCount = 2, datacenterId = 21, owner = "doomed", acquisitionAttempts = 3)
+        }
+
+        assertTrue(ex.cause is io.lettuce.core.RedisConnectionException, "cause: ${ex.cause}")
+        assertEquals(3, evals.get(), "a failed attempt stops at the first failing worker id")
+    }
+
+    @Test
+    fun `an interrupt during the retry delay stops acquisition and keeps the interrupt flag`() {
+        val failingStore = RedisWorkerIdLeaseStore(
+            failingEvalCommands(connection.sync(), AtomicBoolean(true)), scheduler, keyPrefix = "test:acquire-interrupt",
+        )
+        Thread.currentThread().interrupt()
+        try {
+            val started = System.nanoTime()
+            val ex = assertThrows<IllegalStateException> {
+                failingStore.acquireAny(1, 22, "interrupted", acquisitionAttempts = 5, acquisitionRetryDelayMillis = 10_000)
+            }
+            assertTrue(ex.cause is InterruptedException, "cause: ${ex.cause}")
+            assertTrue(Thread.currentThread().isInterrupted, "the interrupt flag must be restored")
+            assertTrue(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started) < 5_000)
+        } finally {
+            Thread.interrupted()
+        }
+    }
+
+    @Test
+    fun `heartbeat interval must be positive and shorter than the ttl`() {
+        for (interval in listOf(0L, -1L)) {
+            assertThrows<IllegalArgumentException> {
+                RedisWorkerIdLeaseStore(connection.sync(), scheduler, heartbeatIntervalMillis = interval)
+            }
+        }
+        val slowHeartbeat = RedisWorkerIdLeaseStore(
+            connection.sync(), scheduler, keyPrefix = "test:slow-heartbeat", heartbeatIntervalMillis = 1_000,
+        )
+
+        assertThrows<IllegalArgumentException> { slowHeartbeat.tryAcquire(0, 23, "slow", 1_000) }
+
+        assertFalse(slowHeartbeat.inspect(0, 23).isHeld, "a rejected lease must release the key it just claimed")
+        connection.sync().del("test:slow-heartbeat:fence:23:0")
+    }
+
+    @Test
+    fun `a configured heartbeat interval renews faster than the ttl default`() {
+        val renewals = AtomicInteger()
+        val fastStore = RedisWorkerIdLeaseStore(
+            connection.sync(),
+            scheduler,
+            keyPrefix = "test:fast-heartbeat",
+            heartbeatIntervalMillis = 100,
+            metrics = object : RedisLeaseMetrics {
+                override fun acquired() = Unit
+                override fun acquisitionFailed() = Unit
+                override fun heartbeatSucceeded() { renewals.incrementAndGet() }
+                override fun heartbeatFailed() = Unit
+                override fun released() = Unit
+                override fun activeLeases(count: Int) = Unit
+            },
+        )
+        val lease = fastStore.tryAcquire(0, 24, "fast", 30_000)!!
+
+        // The default period would be ttl / 3 = 10 s; 100 ms must give several renewals quickly.
+        eventually(timeoutMillis = 2_000) { renewals.get() >= 3 }
+        lease.close()
+        connection.sync().del("test:fast-heartbeat:fence:24:0")
+    }
+
+    @Test
+    fun `inspect reads empty keys and values written without a fencing prefix`() {
+        val inspectStore = RedisWorkerIdLeaseStore(connection.sync(), scheduler, keyPrefix = "test:inspect-raw")
+
+        val empty = inspectStore.inspect(0, 25)
+        assertFalse(empty.isHeld)
+        assertEquals(null, empty.owner)
+        assertEquals(null, empty.tokenFingerprint)
+        assertEquals(0L, empty.fencingToken)
+
+        connection.sync().psetex("test:inspect-raw:25:0", 5_000, "legacy-node:abc123")
+        val legacy = inspectStore.inspect(0, 25)
+        assertTrue(legacy.isHeld)
+        assertEquals("legacy-node", legacy.owner)
+        assertEquals(0L, legacy.fencingToken, "a value without a fencing prefix has no token")
+
+        connection.sync().psetex("test:inspect-raw:25:0", 5_000, "notanumber|node:abc")
+        assertEquals(0L, inspectStore.inspect(0, 25).fencingToken, "an unparsable token reads as 0")
+        assertEquals("node", inspectStore.inspect(0, 25).owner)
+
+        assertThrows<IllegalArgumentException> { inspectStore.inspect(-1, 0) }
+        assertThrows<IllegalArgumentException> { inspectStore.inspect(0, -1) }
+        connection.sync().del("test:inspect-raw:25:0")
+    }
+
+    /** Wraps [delegate] and counts `eval` calls in [counter]. */
+    @Suppress("UNCHECKED_CAST")
+    private fun countingEvalCommands(
+        delegate: io.lettuce.core.api.sync.RedisCommands<String, String>,
+        counter: AtomicInteger,
+    ): io.lettuce.core.api.sync.RedisCommands<String, String> =
+        java.lang.reflect.Proxy.newProxyInstance(
+            javaClass.classLoader,
+            arrayOf(io.lettuce.core.api.sync.RedisCommands::class.java),
+        ) { _, method, args ->
+            if (method.name == "eval") counter.incrementAndGet()
+            try {
+                method.invoke(delegate, *(args ?: emptyArray()))
+            } catch (e: java.lang.reflect.InvocationTargetException) {
+                throw e.targetException
+            }
+        } as io.lettuce.core.api.sync.RedisCommands<String, String>
 }

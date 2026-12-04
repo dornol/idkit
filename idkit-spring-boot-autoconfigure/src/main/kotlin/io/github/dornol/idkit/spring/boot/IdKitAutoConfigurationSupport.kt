@@ -46,6 +46,15 @@ internal object IdKitAutoConfigurationSupport {
         validateLeaseNamespace(properties.leaseNamespace)
     }
 
+    /**
+     * The settings a lease store's constructor would also reject. Store beans call this first so
+     * a bad value is reported by its property name rather than by a constructor argument.
+     */
+    fun validateStoreSettings(properties: IdKitProperties) {
+        validateHeartbeatInterval(properties)
+        validateLeaseNamespace(properties.leaseNamespace)
+    }
+
     fun validateJdbc(properties: IdKitProperties) {
         require(!properties.jdbc.clockSkewAllowance.isNegative) {
             "idkit.jdbc.clock-skew-allowance must not be negative"
@@ -105,7 +114,8 @@ internal object IdKitAutoConfigurationSupport {
                 for (workerId in workerIds(properties)) {
                     tryAcquire(workerId)?.let { return it }
                 }
-            } catch (failure: RuntimeException) {
+            } catch (failure: Exception) {
+                // Not just RuntimeException: JDBC reports a database outage as a checked SQLException.
                 lastFailure = failure
                 onFailure(attempt + 1, attempt + 1 < properties.acquisitionAttempts, failure)
             }
