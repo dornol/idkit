@@ -34,6 +34,35 @@ class KotlinEntity {
     var label: String? = null
 }
 
+@Entity
+class PrimitiveIntIdEntity {
+    @Id
+    @IdKitGenerated
+    var id: Int = 0
+}
+
+@Entity
+class PrimitiveShortIdEntity {
+    @Id
+    @IdKitGenerated
+    var id: Short = 0
+}
+
+@Entity
+class PrimitiveByteIdEntity {
+    @Id
+    @IdKitGenerated
+    var id: Byte = 0
+}
+
+/** A sub-interface binds `T`; the generator class itself does not mention `IdGenerator`. */
+interface IntIdSource : IdGenerator<Int>
+
+class CountingIntIdSource : IntIdSource {
+    private var next = 0
+    override fun nextId(): Int = ++next
+}
+
 class IdKitGeneratedTest {
 
     private val factories = mutableListOf<SessionFactory>()
@@ -137,6 +166,70 @@ class IdKitGeneratedTest {
         val id = sf.tx { session -> PrimitiveLongIdEntity().also(session::persist).id }
         assertTrue(id > 0)
         assertNotNull(sf.tx { session -> session.find(PrimitiveLongIdEntity::class.java, id) })
+    }
+
+    @Test
+    fun `primitive int, short, and byte identifiers accept generators of the boxed type`() {
+        var nextShort: Short = 0
+        var nextByte: Byte = 0
+        val sf = sessionFactory(
+            IdKitHibernate.settings(
+                defaultGenerator = null,
+                namedGenerators = mapOf(
+                    "int" to object : IdGenerator<Int> { override fun nextId(): Int = 41 },
+                ),
+            ),
+            PrimitiveIntIdEntity::class.java,
+        )
+        assertEquals(41, sf.tx { session -> PrimitiveIntIdEntity().also(session::persist).id })
+
+        val shorts = sessionFactory(
+            IdKitHibernate.settings(object : IdGenerator<Short> { override fun nextId(): Short = (++nextShort).toShort() }),
+            PrimitiveShortIdEntity::class.java,
+        )
+        assertEquals(1.toShort(), shorts.tx { session -> PrimitiveShortIdEntity().also(session::persist).id })
+
+        val bytes = sessionFactory(
+            IdKitHibernate.settings(object : IdGenerator<Byte> { override fun nextId(): Byte = (++nextByte).toByte() }),
+            PrimitiveByteIdEntity::class.java,
+        )
+        assertEquals(1.toByte(), bytes.tx { session -> PrimitiveByteIdEntity().also(session::persist).id })
+        assertNotNull(bytes.tx { session -> session.find(PrimitiveByteIdEntity::class.java, 1.toByte()) })
+    }
+
+    @Test
+    fun `a primitive identifier is checked against its boxed type at startup`() {
+        assertBootFails(
+            IdKitHibernate.settings(SnowflakeIdGenerator(1, 0)),
+            PrimitiveIntIdEntity::class.java,
+            "emits java.lang.Long", "identifier is java.lang.Integer",
+        )
+        assertBootFails(
+            IdKitHibernate.settings(object : IdGenerator<Int> { override fun nextId(): Int = 1 }),
+            PrimitiveShortIdEntity::class.java,
+            "emits java.lang.Integer", "identifier is java.lang.Short",
+        )
+    }
+
+    @Test
+    fun `the id type bound through a sub-interface is found for the startup check`() {
+        val sf = sessionFactory(IdKitHibernate.settings(CountingIntIdSource()), PrimitiveIntIdEntity::class.java)
+        assertEquals(1, sf.tx { session -> PrimitiveIntIdEntity().also(session::persist).id })
+        assertBootFails(
+            IdKitHibernate.settings(CountingIntIdSource()),
+            LongIdEntity::class.java,
+            "(default)", "${CountingIntIdSource::class.java.name}", "emits java.lang.Integer", "identifier is java.lang.Long",
+        )
+    }
+
+    @Test
+    fun `a type mismatch on a named generator names it in the error`() {
+        assertBootFails(
+            IdKitHibernate.settings(defaultGenerator = null, namedGenerators = mapOf("orders" to UuidV7IdGenerator())),
+            NamedOrderEntity::class.java,
+            "generator 'orders'", "emits java.util.UUID", "identifier is java.lang.Long",
+            "${NamedOrderEntity::class.java.name}.id",
+        )
     }
 
     @Test
@@ -268,7 +361,13 @@ class IdKitGeneratedTest {
     fun `malformed settings fail at startup`() {
         assertBootFails(mapOf(IdKitHibernate.GENERATOR to "snowflake"), LongIdEntity::class.java, "must be an IdGenerator")
         assertBootFails(mapOf(IdKitHibernate.GENERATORS to listOf(SnowflakeIdGenerator(1, 0))), LongIdEntity::class.java, "must be a Map")
-        assertBootFails(mapOf(IdKitHibernate.GENERATORS to mapOf("x" to "y")), LongIdEntity::class.java, "must map names to IdGenerator")
+        assertBootFails(mapOf(IdKitHibernate.GENERATORS to mapOf("x" to "y")), LongIdEntity::class.java, "must map names to IdGenerator", "found x -> java.lang.String")
+        assertBootFails(
+            mapOf(IdKitHibernate.GENERATORS to mapOf(1 to SnowflakeIdGenerator(1, 0))),
+            LongIdEntity::class.java,
+            "must map names to IdGenerator", "found 1 -> ${SnowflakeIdGenerator::class.java.name}",
+        )
+        assertBootFails(mapOf(IdKitHibernate.GENERATORS to mapOf("x" to null)), LongIdEntity::class.java, "found x -> null")
     }
 
     // --- runtime failures ------------------------------------------------------------------------

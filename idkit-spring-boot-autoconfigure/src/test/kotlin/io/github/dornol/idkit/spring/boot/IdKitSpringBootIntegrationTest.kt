@@ -1,5 +1,9 @@
 package io.github.dornol.idkit.spring.boot
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import io.github.dornol.idkit.IdGenerator
 import io.github.dornol.idkit.jdbc.JdbcWorkerIdLeaseStore
 import io.github.dornol.idkit.redis.RedisWorkerIdLeaseStore
@@ -17,6 +21,7 @@ import org.junit.jupiter.api.TestInstance
 import org.postgresql.ds.PGSimpleDataSource
 import org.springframework.boot.health.contributor.HealthIndicator
 import org.springframework.boot.autoconfigure.AutoConfigurations
+import org.slf4j.LoggerFactory
 import org.springframework.boot.test.context.runner.ApplicationContextRunner
 import org.testcontainers.DockerClientFactory
 import org.testcontainers.containers.GenericContainer
@@ -253,50 +258,61 @@ class IdKitSpringBootIntegrationTest {
     fun jdbcSpringContextRecoversLeaseAndHealthAfterOwnershipLoss() {
         val registry = SimpleMeterRegistry()
         val tableName = "idkit_spring_recovery_lease"
-        ApplicationContextRunner()
-            .withConfiguration(
-                AutoConfigurations.of(
-                    JdbcIdKitAutoConfiguration::class.java,
-                    JdbcMicrometerIdKitAutoConfiguration::class.java,
-                    IdKitHealthAutoConfiguration::class.java,
-                ),
-            )
-            .withBean(DataSource::class.java, Supplier { postgresDataSource })
-            .withBean(MeterRegistry::class.java, Supplier { registry })
-            .withPropertyValues(
-                "idkit.backend=jdbc",
-                "idkit.worker-count=2",
-                "idkit.owner=spring-recovery-test",
-                "idkit.lease-ttl=2s",
-                "idkit.recovery.retry-delay=500ms",
-                "idkit.jdbc.auto-initialize=true",
-                "idkit.jdbc.validate-schema=true",
-                "idkit.jdbc.table-name=$tableName",
-            )
-            .run { context ->
-                val lease = context.getBean(io.github.dornol.idkit.worker.WorkerIdLease::class.java)
-                val generator = context.getBean(IdGenerator::class.java)
-                val health = context.getBean(HealthIndicator::class.java)
-                assertEquals(0, lease.workerId)
-                generator.nextId()
+        val errors = captureErrors(JdbcIdKitAutoConfiguration::class.java)
+        try {
+            ApplicationContextRunner()
+                .withConfiguration(
+                    AutoConfigurations.of(
+                        JdbcIdKitAutoConfiguration::class.java,
+                        JdbcMicrometerIdKitAutoConfiguration::class.java,
+                        IdKitHealthAutoConfiguration::class.java,
+                    ),
+                )
+                .withBean(DataSource::class.java, Supplier { postgresDataSource })
+                .withBean(MeterRegistry::class.java, Supplier { registry })
+                .withPropertyValues(
+                    "idkit.backend=jdbc",
+                    "idkit.worker-count=2",
+                    "idkit.owner=spring-recovery-test",
+                    "idkit.lease-ttl=2s",
+                    "idkit.recovery.retry-delay=500ms",
+                    "idkit.jdbc.auto-initialize=true",
+                    "idkit.jdbc.validate-schema=true",
+                    "idkit.jdbc.table-name=$tableName",
+                )
+                .run { context ->
+                    val lease = context.getBean(io.github.dornol.idkit.worker.WorkerIdLease::class.java)
+                    val generator = context.getBean(IdGenerator::class.java)
+                    val health = context.getBean(HealthIndicator::class.java)
+                    assertEquals(0, lease.workerId)
+                    generator.nextId()
 
-                postgresDataSource.connection.use { connection ->
-                    connection.prepareStatement(
-                        "UPDATE $tableName SET owner_token = 'foreign-owner' WHERE datacenter_id = 0 AND worker_id = 0",
-                    ).use { it.executeUpdate() }
+                    postgresDataSource.connection.use { connection ->
+                        connection.prepareStatement(
+                            "UPDATE $tableName SET owner_token = 'foreign-owner' WHERE datacenter_id = 0 AND worker_id = 0",
+                        ).use { it.executeUpdate() }
+                    }
+
+                    eventually { !lease.isValid }
+                    assertThrows<IllegalStateException> { generator.nextId() }
+                    assertEquals("DOWN", health.health()!!.status.code)
+                    eventually { health.health()!!.status.code == "UP" }
+
+                    val recoveredLease = context.getBean(io.github.dornol.idkit.worker.LeaseRecoveryStatus::class.java).currentLease
+                    assertEquals(1, recoveredLease.workerId)
+                    generator.nextId()
+                    assertTrue(registry.get("idkit.lease.recovery.attempted").counter().count() >= 1.0)
+                    assertTrue(registry.get("idkit.lease.recovery.succeeded").counter().count() >= 1.0)
+                    assertEquals(
+                        listOf("idkit JDBC worker lease lost: workerId=0, datacenterId=0"),
+                        errors.list.map { it.formattedMessage },
+                        "the loss is logged once, at ERROR, with the identity",
+                    )
+                    assertNotNull(errors.list.single().throwableProxy, "the cause is logged")
                 }
-
-                eventually { !lease.isValid }
-                assertThrows<IllegalStateException> { generator.nextId() }
-                assertEquals("DOWN", health.health()!!.status.code)
-                eventually { health.health()!!.status.code == "UP" }
-
-                val recoveredLease = context.getBean(io.github.dornol.idkit.worker.LeaseRecoveryStatus::class.java).currentLease
-                assertEquals(1, recoveredLease.workerId)
-                generator.nextId()
-                assertTrue(registry.get("idkit.lease.recovery.attempted").counter().count() >= 1.0)
-                assertTrue(registry.get("idkit.lease.recovery.succeeded").counter().count() >= 1.0)
-            }
+        } finally {
+            detach(JdbcIdKitAutoConfiguration::class.java, errors)
+        }
 
         postgresDataSource.connection.use { connection ->
             connection.prepareStatement(
@@ -352,4 +368,131 @@ class IdKitSpringBootIntegrationTest {
             setupScheduler.shutdownNow()
         }
     }
+
+    /** Starts capturing ERROR events of [type]'s logger; pair with [detach]. */
+    private fun captureErrors(type: Class<*>): ListAppender<ILoggingEvent> {
+        val appender = object : ListAppender<ILoggingEvent>() {
+            override fun append(event: ILoggingEvent) {
+                if (event.level.isGreaterOrEqual(Level.ERROR)) super.append(event)
+            }
+        }.apply { start() }
+        (LoggerFactory.getLogger(type) as Logger).addAppender(appender)
+        return appender
+    }
+
+    private fun detach(type: Class<*>, appender: ListAppender<ILoggingEvent>) {
+        (LoggerFactory.getLogger(type) as Logger).detachAppender(appender)
+    }
+
+    @Test
+    fun redisLeaseLossIsLoggedAndFailsClosedWhenRecoveryIsDisabled() {
+        val uri = "redis://${redis.host}:${redis.getMappedPort(6379)}"
+        val errors = captureErrors(RedisIdKitAutoConfiguration::class.java)
+        val client = io.lettuce.core.RedisClient.create(uri)
+        try {
+            client.connect().use { connection ->
+                ApplicationContextRunner()
+                    .withConfiguration(
+                        AutoConfigurations.of(
+                            RedisIdKitAutoConfiguration::class.java,
+                            IdKitHealthAutoConfiguration::class.java,
+                        ),
+                    )
+                    .withPropertyValues(
+                        "idkit.backend=redis",
+                        "idkit.worker-count=2",
+                        "idkit.worker-id=1",
+                        "idkit.owner=spring-redis-lost",
+                        "idkit.redis.uri=$uri",
+                        "idkit.redis.key-prefix=test:idkit:lost",
+                        "idkit.lease-ttl=1s",
+                        "idkit.heartbeat-interval=100ms",
+                        "idkit.recovery.enabled=false",
+                    )
+                    .run { context ->
+                        val lease = context.getBean(io.github.dornol.idkit.worker.WorkerIdLease::class.java)
+                        val generator = context.getBean(IdGenerator::class.java)
+                        generator.nextId()
+
+                        connection.sync().set("test:idkit:lost:0:1", "foreign-owner")
+
+                        eventually { !lease.isValid }
+                        assertThrows<IllegalStateException> { generator.nextId() }
+                        assertEquals("DOWN", context.getBean(HealthIndicator::class.java).health()!!.status.code)
+                        eventually { errors.list.isNotEmpty() }
+                        assertEquals(
+                            listOf("idkit Redis worker lease lost: workerId=1, datacenterId=0"),
+                            errors.list.map { it.formattedMessage },
+                        )
+                        assertEquals("foreign-owner", connection.sync().get("test:idkit:lost:0:1"), "a lost lease never deletes the new owner's key")
+                    }
+                connection.sync().del("test:idkit:lost:0:1")
+            }
+        } finally {
+            client.shutdown()
+            detach(RedisIdKitAutoConfiguration::class.java, errors)
+        }
+    }
+
+    @Test
+    fun r2dbcLeaseLossIsLoggedAndFailsClosedWhenRecoveryIsDisabled() {
+        val tableName = "idkit_spring_r2dbc_lost_lease"
+        val errors = captureErrors(R2dbcIdKitAutoConfiguration::class.java)
+        val connectionFactory = io.r2dbc.spi.ConnectionFactories.get(
+            "r2dbc:postgresql://idkit:idkit@${postgres.host}:${postgres.getMappedPort(5432)}/idkit",
+        )
+        try {
+            ApplicationContextRunner()
+                .withConfiguration(
+                    AutoConfigurations.of(
+                        R2dbcIdKitAutoConfiguration::class.java,
+                        IdKitHealthAutoConfiguration::class.java,
+                    ),
+                )
+                .withBean(io.r2dbc.spi.ConnectionFactory::class.java, Supplier { connectionFactory })
+                .withPropertyValues(
+                    "idkit.backend=r2dbc",
+                    "idkit.worker-count=1",
+                    "idkit.owner=spring-r2dbc-lost",
+                    "idkit.r2dbc.auto-initialize=true",
+                    "idkit.r2dbc.table-name=$tableName",
+                    "idkit.lease-ttl=1s",
+                    "idkit.heartbeat-interval=100ms",
+                    "idkit.recovery.enabled=false",
+                )
+                .run { context ->
+                    val lease = context.getBean(io.github.dornol.idkit.worker.WorkerIdLease::class.java)
+                    val generator = context.getBean(IdGenerator::class.java)
+                    generator.nextId()
+
+                    postgresDataSource.connection.use { connection ->
+                        connection.prepareStatement(
+                            "UPDATE $tableName SET owner_token = 'foreign-owner' WHERE datacenter_id = 0 AND worker_id = 0",
+                        ).use { it.executeUpdate() }
+                    }
+
+                    eventually { !lease.isValid }
+                    assertThrows<IllegalStateException> { generator.nextId() }
+                    assertEquals("DOWN", context.getBean(HealthIndicator::class.java).health()!!.status.code)
+                    eventually { errors.list.isNotEmpty() }
+                    assertEquals(
+                        listOf("idkit R2DBC worker lease lost: workerId=0, datacenterId=0"),
+                        errors.list.map { it.formattedMessage },
+                    )
+                }
+            postgresDataSource.connection.use { connection ->
+                connection.prepareStatement(
+                    "SELECT owner_token FROM $tableName WHERE datacenter_id = 0 AND worker_id = 0",
+                ).use { statement ->
+                    statement.executeQuery().use { result ->
+                        assertTrue(result.next())
+                        assertEquals("foreign-owner", result.getString(1), "closing a lost lease never releases the new owner's row")
+                    }
+                }
+            }
+        } finally {
+            detach(R2dbcIdKitAutoConfiguration::class.java, errors)
+        }
+    }
 }
+

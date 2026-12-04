@@ -542,6 +542,147 @@ class RecoveringLeasedIdGeneratorTest {
         }
     }
 
+    @Test
+    fun `backoff doubles per consecutive failure, is capped, and resets after a recovery`() {
+        val scheduler = RecordingScheduler(stopAfter = 7)
+        val first = TestLease(1).apply { valid = false }
+        val attempts = AtomicInteger()
+        val generator = RecoveringLeasedIdGenerator(
+            initialLease = first,
+            initialGenerator = generatorFor(first),
+            scheduler = scheduler,
+            recoveryRetryDelayMillis = 10,
+            recoveryMaxRetryDelayMillis = 40,
+            acquire = {
+                if (attempts.incrementAndGet() <= 4) error("outage ${attempts.get()}")
+                TestLease(2)
+            },
+            generatorFactory = ::generatorFor,
+        )
+        try {
+            eventually(timeoutMillis = 2_000) { scheduler.delays.size >= 7 }
+            // initial, then after failures 1..4 (x1, x2, x4, x8 capped at 40), then after the success and a healthy tick.
+            assertEquals(listOf(10L, 10L, 20L, 40L, 40L, 10L, 10L), scheduler.delays.take(7))
+            assertEquals(5L, generator.recoveryAttempts, "four failures and one success")
+            assertEquals(4L, generator.recoveryFailures)
+            assertEquals(2, generator.currentLease.workerId)
+        } finally {
+            generator.close()
+            scheduler.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `a backoff that overflows Long falls back to the configured maximum`() {
+        val scheduler = RecordingScheduler(stopAfter = 3)
+        val first = TestLease(1).apply { valid = false }
+        val base = Long.MAX_VALUE / 2 + 1 // doubling it overflows
+        val generator = RecoveringLeasedIdGenerator(
+            initialLease = first,
+            initialGenerator = generatorFor(first),
+            scheduler = scheduler,
+            recoveryRetryDelayMillis = base,
+            recoveryMaxRetryDelayMillis = Long.MAX_VALUE,
+            acquire = { error("outage") },
+            generatorFactory = ::generatorFor,
+        )
+        try {
+            eventually(timeoutMillis = 2_000) { scheduler.delays.size >= 3 }
+            assertEquals(listOf(base, base, Long.MAX_VALUE), scheduler.delays.take(3))
+        } finally {
+            generator.close()
+            scheduler.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `jitter adds between zero and the configured jitter to every delay`() {
+        val scheduler = RecordingScheduler(stopAfter = 40)
+        val lease = TestLease(1)
+        val generator = RecoveringLeasedIdGenerator(
+            initialLease = lease,
+            initialGenerator = generatorFor(lease),
+            scheduler = scheduler,
+            recoveryRetryDelayMillis = 100,
+            recoveryRetryJitterMillis = 5,
+            acquire = { error("not called while the lease is valid") },
+            generatorFactory = ::generatorFor,
+        )
+        try {
+            eventually(timeoutMillis = 2_000) { scheduler.delays.size >= 40 }
+            val delays = scheduler.delays.take(40)
+            assertTrue(delays.all { it in 100L..105L }, "delays: $delays")
+            assertTrue(delays.toSet().size > 1, "jitter must vary the delay: $delays")
+            assertEquals(0L, generator.recoveryAttempts, "a healthy lease is never re-acquired")
+        } finally {
+            generator.close()
+            scheduler.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `when the factory fails, a failing release of the new lease is attached to the factory failure`() {
+        val scheduler = Executors.newSingleThreadScheduledExecutor()
+        val first = TestLease(1).apply { valid = false }
+        val unusable = TestLease(2, throwOnClose = true)
+        val generator = RecoveringLeasedIdGenerator(
+            initialLease = first,
+            initialGenerator = generatorFor(first),
+            scheduler = scheduler,
+            recoveryRetryDelayMillis = 20,
+            acquire = { unusable },
+            generatorFactory = { error("factory failed") },
+        )
+        try {
+            eventually { generator.lastRecoveryFailure != null }
+            val failure = checkNotNull(generator.lastRecoveryFailure)
+            assertEquals("factory failed", failure.message)
+            assertEquals(listOf("simulated release failure"), failure.suppressed.map { it.message })
+            assertTrue(unusable.closeCalls.get() >= 1, "the unusable lease is released")
+            assertTrue(generator.currentLease === first, "the old state stays installed")
+        } finally {
+            generator.close()
+            scheduler.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `nextIds rejects a negative count and returns nothing for zero even while paused`() {
+        val scheduler = Executors.newSingleThreadScheduledExecutor()
+        val lease = TestLease(1)
+        val generator = RecoveringLeasedIdGenerator(
+            initialLease = lease,
+            initialGenerator = generatorFor(lease),
+            scheduler = scheduler,
+            recoveryRetryDelayMillis = 60_000,
+            acquire = { error("unused") },
+            generatorFactory = ::generatorFor,
+        )
+        try {
+            assertEquals("count must be >= 0, but was -1", assertThrows<IllegalArgumentException> { generator.nextIds(-1) }.message)
+            lease.valid = false
+            assertEquals(emptyList<Int>(), generator.nextIds(0))
+            assertThrows<IllegalStateException> { generator.nextIds(1) }
+        } finally {
+            generator.close()
+            scheduler.shutdownNow()
+        }
+    }
+
+    /**
+     * Records the delay of every scheduled recovery tick and runs it after 1 ms instead, so the
+     * delay sequence can be asserted without waiting for it. After [stopAfter] ticks nothing runs.
+     */
+    private class RecordingScheduler(private val stopAfter: Int) : java.util.concurrent.ScheduledThreadPoolExecutor(1) {
+        val delays: MutableList<Long> = java.util.Collections.synchronizedList(mutableListOf())
+
+        override fun schedule(command: Runnable, delay: Long, unit: TimeUnit): java.util.concurrent.ScheduledFuture<*> {
+            delays += unit.toMillis(delay)
+            val actual = if (delays.size < stopAfter) 1L else TimeUnit.HOURS.toMillis(1)
+            return super.schedule(command, actual, TimeUnit.MILLISECONDS)
+        }
+    }
+
     private fun generatorFor(lease: WorkerIdLease): IdGenerator<Int> = object : IdGenerator<Int> {
         override fun nextId(): Int = lease.workerId
     }

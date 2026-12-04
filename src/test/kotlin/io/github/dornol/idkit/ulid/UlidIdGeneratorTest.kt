@@ -137,6 +137,25 @@ class UlidIdGeneratorTest {
     }
 
     @Test
+    fun `a same-millisecond increment carries from the low 64 bits into the high 16 bits`() {
+        val now = 1_700_000_000_000L
+        val gen = object : UlidIdGenerator() {
+            override fun currentEpochMillis(): Long = now
+            override fun drawRandomness(): LongArray = longArrayOf(0x1234L, -1L)
+        }
+        val saturatedLow = gen.nextId()
+        val carried = gen.nextId()
+        val next = gen.nextId()
+
+        // UUID view of a ULID: msb = timestamp << 16 | randomHi, lsb = randomLo.
+        assertEquals(java.util.UUID((now shl 16) or 0x1234L, -1L), UlidParser.toUuid(saturatedLow))
+        assertEquals(java.util.UUID((now shl 16) or 0x1235L, 0L), UlidParser.toUuid(carried), "low wraps to 0 and high gains 1")
+        assertEquals(java.util.UUID((now shl 16) or 0x1235L, 1L), UlidParser.toUuid(next))
+        assertTrue(saturatedLow < carried && carried < next, "the carry keeps string order: $saturatedLow, $carried, $next")
+        assertEquals(now, UlidParser.timestampOf(carried).toEpochMilli(), "the carry never touches the timestamp")
+    }
+
+    @Test
     fun `ulid is lexicographically sortable by timestamp`() {
         val fakeNow = AtomicLong(1_700_000_000_000L)
         val gen = object : UlidIdGenerator() {

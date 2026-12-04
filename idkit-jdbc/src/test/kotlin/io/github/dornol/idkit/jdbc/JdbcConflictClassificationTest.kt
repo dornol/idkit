@@ -5,6 +5,8 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.lang.reflect.Proxy
+import java.sql.Connection
 import java.sql.SQLException
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -82,5 +84,82 @@ class JdbcConflictClassificationTest {
         }
         assertEquals("done", result)
         assertEquals(3, recovering.get())
+    }
+
+    @Test
+    fun `an interrupt during the conflict retry pause stops retrying and keeps the interrupt flag`() {
+        val attempts = AtomicInteger()
+        Thread.currentThread().interrupt()
+        try {
+            val ex = assertThrows<IllegalStateException> {
+                retryOnConflict<Unit> {
+                    attempts.incrementAndGet()
+                    throw conflict("40001", 0)
+                }
+            }
+            assertEquals("Interrupted while retrying a conflicting JDBC operation", ex.message)
+            assertTrue(ex.cause is InterruptedException)
+            assertTrue(Thread.currentThread().isInterrupted)
+            assertEquals(1, attempts.get(), "no attempt after the interrupted pause")
+        } finally {
+            Thread.interrupted()
+        }
+    }
+
+    /** Records calls on a fake connection; [failRollback] makes `rollback()` throw. */
+    private class FakeConnection(var autoCommit: Boolean, private val failRollback: Boolean = false) {
+        val calls = mutableListOf<String>()
+        val connection = Proxy.newProxyInstance(Connection::class.java.classLoader, arrayOf(Connection::class.java)) { _, method, args ->
+            when (method.name) {
+                "getAutoCommit" -> autoCommit
+                "setAutoCommit" -> { autoCommit = args[0] as Boolean; calls += "autoCommit=$autoCommit"; null }
+                "rollback" -> { calls += "rollback"; if (failRollback) throw SQLException("rollback failed"); null }
+                "commit" -> { calls += "commit"; null }
+                else -> throw UnsupportedOperationException(method.name)
+            }
+        } as Connection
+    }
+
+    @Test
+    fun `inManualTransaction disables auto-commit for the block and restores it afterwards`() {
+        val fake = FakeConnection(autoCommit = true)
+        val result = fake.connection.inManualTransaction {
+            assertFalse(fake.autoCommit, "the block runs in manual-commit mode")
+            fake.connection.commit()
+            "ok"
+        }
+        assertEquals("ok", result)
+        assertEquals(listOf("autoCommit=false", "commit", "autoCommit=true"), fake.calls)
+    }
+
+    @Test
+    fun `inManualTransaction leaves a connection already in manual-commit mode alone`() {
+        val fake = FakeConnection(autoCommit = false)
+        fake.connection.inManualTransaction { fake.connection.commit() }
+        assertEquals(listOf("commit"), fake.calls)
+        assertFalse(fake.autoCommit)
+    }
+
+    @Test
+    fun `a failing block is rolled back and auto-commit is restored`() {
+        val fake = FakeConnection(autoCommit = true)
+        val failure = assertThrows<IllegalStateException> {
+            fake.connection.inManualTransaction<Unit> { error("block failed") }
+        }
+        assertEquals("block failed", failure.message)
+        assertEquals(0, failure.suppressed.size)
+        assertEquals(listOf("autoCommit=false", "rollback", "autoCommit=true"), fake.calls)
+    }
+
+    @Test
+    fun `a failing rollback is attached to the block failure and auto-commit stays off`() {
+        // Turning auto-commit back on mid-transaction would commit the half-applied work.
+        val fake = FakeConnection(autoCommit = true, failRollback = true)
+        val failure = assertThrows<IllegalStateException> {
+            fake.connection.inManualTransaction<Unit> { error("block failed") }
+        }
+        assertEquals(listOf("rollback failed"), failure.suppressed.map { it.message })
+        assertEquals(listOf("autoCommit=false", "rollback"), fake.calls)
+        assertFalse(fake.autoCommit)
     }
 }

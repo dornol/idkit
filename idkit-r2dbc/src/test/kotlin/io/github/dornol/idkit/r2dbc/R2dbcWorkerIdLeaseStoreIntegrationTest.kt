@@ -379,7 +379,11 @@ abstract class R2dbcWorkerIdLeaseStoreContract {
         // A migration tool may re-run the script against an existing schema.
         statements.filterNot { it.startsWith("ALTER") }.forEach(::sql)
         store.validateSchema(3, 5)
-        store.tryAcquire(2, 5, "migrated", 5_000)!!.close()
+        val lease = checkNotNull(store.tryAcquire(2, 5, "migrated", 5_000)) { "the last seeded worker is free" }
+        assertEquals(1L, lease.fencingToken, "migrated rows start without a token")
+        lease.close()
+        assertNull(store.tryAcquire(3, 5, "migrated", 5_000), "no row is seeded past workerCount")
+        assertNull(store.tryAcquire(0, 4, "migrated", 5_000), "no row is seeded for another datacenter")
     }
 
     @Test
@@ -741,10 +745,17 @@ abstract class R2dbcWorkerIdLeaseStoreContract {
 
     @Test
     fun `a heartbeat interval not shorter than the TTL releases the claimed row`() {
-        val store = store(heartbeatIntervalMillis = 5_000)
+        val store = store(heartbeatIntervalMillis = 1_000)
         store.initialize(1, 0)
-        assertThrows<IllegalArgumentException> { store.tryAcquire(0, 0, "slow", 1_000) }
-        assertFalse(store.inspect(0, 0)!!.isHeld)
+        for (ttl in listOf(1_000L, 500L)) {
+            val failure = assertThrows<IllegalArgumentException> { store.tryAcquire(0, 0, "slow", ttl) }
+            assertEquals("heartbeat interval (1000 ms) must be shorter than the lease TTL ($ttl ms)", failure.message)
+            assertFalse(store.inspect(0, 0)!!.isHeld, "the row claimed before the check is released (ttl=$ttl)")
+        }
+        // The row was released, not just left to expire: a valid TTL claims it at once.
+        val lease = checkNotNull(store.tryAcquire(0, 0, "fast-enough", 1_001))
+        assertTrue(lease.isValid)
+        lease.close()
     }
 
     @Test
