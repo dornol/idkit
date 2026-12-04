@@ -1,3 +1,9 @@
+# The R2DBC starter is here for the r2dbc backend. Boot backs DataSourceAutoConfiguration off
+# whenever a ConnectionFactory exists, so the JDBC/JPA modes leave R2DBC out, and the r2dbc mode
+# replaces this list with DataSourceAutoConfiguration (an R2DBC-only application).
+spring:
+  autoconfigure:
+    exclude: org.springframework.boot.r2dbc.autoconfigure.R2dbcAutoConfiguration
 idkit:
   worker-count: 4
   datacenter-id: 1

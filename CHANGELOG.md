@@ -95,10 +95,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   settings (`IdKitHibernate.settings(...)`). Spring Boot exposes the `IdGenerator` beans
   automatically (`idkit.hibernate.enabled`). Supports Hibernate 6.6 and 7.x.
 - New module `idkit-r2dbc`: `R2dbcWorkerIdLeaseStore` leases worker identities through R2DBC
-  (PostgreSQL, MySQL, MariaDB) with the same table, fencing tokens, heartbeat, and recovery
+  (PostgreSQL, MySQL, MariaDB, SQL Server, Oracle) with the same table, fencing tokens, heartbeat, and recovery
   behavior as `idkit-jdbc`. Spring Boot: `idkit.backend=r2dbc`, `idkit.r2dbc.*`, and the new
   `idkit-spring-boot-starter-r2dbc`. The store blocks on idkit's own threads; ID generation never
   touches the database.
+- `R2dbcFencedOperationExecutor` and `R2dbcFencingTokenValidator`: non-blocking fencing over R2DBC
+  (`executeWithConnection` returns `Mono<FencedOperationResult>`; `acceptAsync` / `currentAsync`),
+  also implementing the blocking contracts, on the tables `idkit-jdbc` uses.
 - `IdGenerator.map(transform)` wraps every id, e.g. in a Kotlin value class or a Java record, and
   keeps the source generator's batching. `TypeIdType<T>(prefix, factory)` binds a TypeID prefix
   to a wrapper type: `nextId()`, `parse` (checks the prefix), `isValid`, and `fromUuid`.

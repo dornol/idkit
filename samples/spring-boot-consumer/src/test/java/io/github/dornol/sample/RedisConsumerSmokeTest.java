@@ -19,7 +19,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
     classes = ConsumerApplication.class,
     properties = {
         "idkit.backend=redis",
-        "spring.autoconfigure.exclude=org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration",
+        "spring.autoconfigure.exclude=org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration,"
+            + "org.springframework.boot.r2dbc.autoconfigure.R2dbcAutoConfiguration",
         "idkit.redis.key-prefix=idkit:sample:redis"
     }
 )

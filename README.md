@@ -751,8 +751,9 @@ val lease = store.acquireAny(workerCount = 32, owner = "orders-1")
 val generator = LeasedIdGenerator(SnowflakeIdGenerator(lease.workerId, lease.datacenterId), lease)
 ```
 
-- Dialects: `POSTGRESQL`, `MYSQL`, `MARIADB`. `inspect`, `validateSchema`, `migrationSql`,
-  `R2dbcLeaseFailureListener`, and `MicrometerR2dbcLeaseMetrics` mirror their JDBC counterparts.
+- Dialects: `POSTGRESQL`, `MYSQL`, `MARIADB`, `MSSQL`, `ORACLE`. `inspect`, `validateSchema`,
+  `migrationSql`, `R2dbcLeaseFailureListener`, and `MicrometerR2dbcLeaseMetrics` mirror their JDBC
+  counterparts.
 - `WorkerIdLeaseStore` is a blocking contract, so the store blocks for at most `operationTimeout`
   per database round trip. idkit only calls it at startup and on its own heartbeat thread; never
   call it from a reactive pipeline or an event-loop thread, where Reactor rejects blocking calls.
@@ -760,7 +761,27 @@ val generator = LeasedIdGenerator(SnowflakeIdGenerator(lease.workerId, lease.dat
 - With Spring Boot, set `idkit.backend: r2dbc`. The application's `ConnectionFactory` is used
   (or the bean named by `idkit.r2dbc.connection-factory-bean-name`); `idkit.r2dbc.*` mirrors
   `idkit.jdbc.*` (`auto-initialize`, `validate-schema`, `dialect`, `table-name`,
-  `clock-skew-allowance`), and metrics are published as `idkit.lease.r2dbc.lease.*`.
+  `clock-skew-allowance`), and metrics are published as `idkit.lease.r2dbc.lease.*`. Spring Boot
+  backs `DataSourceAutoConfiguration` off when a `ConnectionFactory` exists, so an application that
+  also uses JDBC/JPA must define its `DataSource` itself. For a GraalVM native image, set some
+  `spring.r2dbc.url` at AOT time as well: Boot only registers its `R2dbcConnectionDetails` when the
+  property is present, and AOT fixes that decision at build time.
+
+Fencing over R2DBC is non-blocking, for use in request paths:
+
+```kotlin
+val executor = R2dbcFencedOperationExecutor(connectionFactory, R2dbcLeaseDialect.POSTGRESQL)
+executor.initialize()
+
+executor.executeWithConnection("order-42", lease.fencingToken) { connection ->
+    connection.createStatement("UPDATE orders SET status = 'PAID' WHERE id = 42").execute()
+}   // Mono<FencedOperationResult>: APPLIED, or REJECTED_STALE without running the update
+```
+
+The token advance and the side effect share one transaction; `Result`s the side effect emits are
+consumed before the commit. `R2dbcFencingTokenValidator` offers `acceptAsync` / `currentAsync`.
+Both also implement the blocking `FencedOperationExecutor` / `FencingTokenValidator` contracts and
+use the same tables as their JDBC counterparts.
 
 ### Flake / Snowflake
 
