@@ -9,8 +9,8 @@ Provided generators:
 - **ULID** (`String`, 26 chars) — Crockford Base32 encoded, lexicographically sortable, monotonic within a millisecond.
 - **NanoID** (`String`, 21 chars by default) — compact, URL-safe, cryptographically random. Not time-ordered — fills the "opaque public id" slot.
 - **TypeID** (`String`, e.g. `user_01h455vb4pex5vsknk084sn02q`) — [TypeID spec](https://github.com/jetify-com/typeid) v0.3: a type prefix plus a UUID v7 in lowercase Base32.
-- **JDBC / Redis worker leases** (optional modules) — automatic worker ID reservation with TTL,
-  heartbeat, recovery, namespaces, and fencing tokens.
+- **JDBC / R2DBC / Redis worker leases** (optional modules) — automatic worker ID reservation with
+  TTL, heartbeat, recovery, namespaces, and fencing tokens.
 
 ## Project info
 
@@ -19,7 +19,22 @@ Provided generators:
 - Spring Boot integration: Spring Boot 4.0+ (Spring Framework 7); `idkit-jackson` needs Jackson 3
 - Kotlin: 2.4.10, Gradle Kotlin DSL
 - Tests: JUnit 6
-- Coordinates: `io.github.dornol:idkit:3.2.2`
+- Coordinates: `io.github.dornol:idkit:4.0.0`
+
+> **Upgrading from 3.x?** 4.0.0 is a major release; read the `[4.0.0]` section of
+> [CHANGELOG.md](CHANGELOG.md) before upgrading. In short:
+> - Every module requires **Java 17+**, and the Spring Boot modules require **Spring Boot 4.0+**.
+>   Stay on 3.x for Java 11 or Spring Boot 3.
+> - `WorkerIdSource` helpers default to `bits = 5`, the Snowflake worker-id width (was 10); pass
+>   `bits = 10` to keep the old range. `fromPodOrdinal` returns `null` outside Kubernetes and
+>   throws when an ordinal does not fit in `bits`.
+> - `heartbeatFailureThreshold` / `idkit.heartbeat-failure-threshold` are removed: a lease now
+>   fails closed on the first heartbeat that proves another owner holds it. Shorten the heartbeat
+>   interval to tolerate more transient renewal failures.
+> - ULID decoding is case-insensitive; store `UlidParser.canonicalize(value)` so case variants do
+>   not become distinct keys.
+> - New in 4.0.0: R2DBC leases (`idkit-r2dbc`), TypeID, `idkit-jackson`, `idkit-hibernate`, the
+>   `idkit-bom`, and more; see the changelog.
 
 > **Upgrading from 2.x?** 3.0.0 changes the default clock-regression response
 > for Snowflake/Flake (see the `[3.0.0]` section in [CHANGELOG.md](CHANGELOG.md)).
@@ -49,14 +64,14 @@ Fetch the artifact from Maven Central.
 Gradle (Kotlin DSL):
 ```kotlin
 dependencies {
-    implementation("io.github.dornol:idkit:3.2.2")
+    implementation("io.github.dornol:idkit:4.0.0")
 }
 ```
 
 Gradle (Groovy):
 ```groovy
 dependencies {
-    implementation 'io.github.dornol:idkit:3.2.2'
+    implementation 'io.github.dornol:idkit:4.0.0'
 }
 ```
 
@@ -104,7 +119,7 @@ Maven:
 <dependency>
   <groupId>io.github.dornol</groupId>
   <artifactId>idkit</artifactId>
-  <version>3.2.2</version>
+  <version>4.0.0</version>
 </dependency>
 ```
 
@@ -188,7 +203,7 @@ JDBC:
 
 ```kotlin
 dependencies {
-    implementation("io.github.dornol:idkit-spring-boot-starter-jdbc:3.2.2")
+    implementation("io.github.dornol:idkit-spring-boot-starter-jdbc:4.0.0")
 }
 ```
 
@@ -196,7 +211,7 @@ Redis:
 
 ```kotlin
 dependencies {
-    implementation("io.github.dornol:idkit-spring-boot-starter-redis:3.2.2")
+    implementation("io.github.dornol:idkit-spring-boot-starter-redis:4.0.0")
 }
 ```
 
@@ -609,8 +624,8 @@ For Lettuce-based Redis integration, add the optional module:
 
 ```kotlin
 dependencies {
-    implementation("io.github.dornol:idkit:3.2.2")
-    implementation("io.github.dornol:idkit-redis:3.2.2")
+    implementation("io.github.dornol:idkit:4.0.0")
+    implementation("io.github.dornol:idkit-redis:4.0.0")
     implementation("io.lettuce:lettuce-core:7.6.0.RELEASE")
 }
 ```
@@ -703,8 +718,8 @@ For environments that already have a relational database, use the optional `idki
 
 ```kotlin
 dependencies {
-    implementation("io.github.dornol:idkit:3.2.2")
-    implementation("io.github.dornol:idkit-jdbc:3.2.2")
+    implementation("io.github.dornol:idkit:4.0.0")
+    implementation("io.github.dornol:idkit-jdbc:4.0.0")
     runtimeOnly("org.postgresql:postgresql:42.7.7") // or the JDBC driver for MySQL, MariaDB, SQL Server, or Oracle
 }
 ```

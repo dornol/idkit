@@ -14,7 +14,7 @@ afterwards.
 - [ ] `CHANGELOG.md` has an `## [X.Y.Z] - YYYY-MM-DD` section covering every
       user-visible change since the previous tag
 - [ ] `./gradlew verifyPublicationModules` reports all eleven Maven Central artifacts
-      (eight library modules plus `idkit-bom`)
+      (the ten library modules in `idkitLibraryModules` plus `idkit-bom`)
 - [ ] No un-pushed commits on `main` — the workflow builds the tagged commit
       from `origin`, not your local working tree
 
