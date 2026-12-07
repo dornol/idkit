@@ -1,7 +1,7 @@
 import java.util.jar.JarFile
 
 plugins {
-    kotlin("jvm") version "2.4.10"
+    kotlin("jvm") version "2.5.0"
     id("java")
     id("com.vanniktech.maven.publish") version "0.34.0"
     id("signing")
